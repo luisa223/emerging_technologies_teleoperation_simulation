@@ -79,6 +79,24 @@ export class MapView {
 
   setTruth(p, q) { setPose(this.truth, p, q); }
 
+  // Named locations of the robot's world model (steps 4-6): small markers with labels.
+  setLocations(locs) {
+    for (const [name, p] of Object.entries(locs)) {
+      const dot = new THREE.Mesh(new THREE.SphereGeometry(0.035, 12, 8), new THREE.MeshBasicMaterial({ color: 0x3fcf8e }));
+      dot.position.set(...p);
+      this.world.root.add(dot);
+      const c = document.createElement('canvas');
+      c.width = 256; c.height = 64;
+      const g = c.getContext('2d');
+      g.font = 'bold 40px sans-serif'; g.fillStyle = '#3fcf8e'; g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.fillText(name, 128, 32);
+      const label = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), depthTest: false, transparent: true }));
+      label.scale.set(0.6, 0.15, 1);
+      label.position.set(p[0], p[1], p[2] + 0.18);
+      this.world.root.add(label);
+    }
+  }
+
   render() {
     this.truth.visible = this.showTruth;
     if (this.follow && this.hasPose) {

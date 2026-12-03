@@ -200,6 +200,14 @@ def serve(lab: Lab, host: str, port: int):
     else:
         print(f"  link: {c.delay_ms:g} ms delay, {c.jitter_ms:g} ms jitter, {100 * c.loss:g} % loss"
               + "".join(f", outage {s:g}s+{d:g}s" for s, d in lab.outages))
+    if impl.templates is not None:
+        print(f"  action templates (4): {src_name(impl.sources[4])}")
+        print(f"  geometric bodies (5): {src_name(impl.sources[5])}")
+        print(f"  monitoring (6):       " + ("none - Int-Ball assumes every action works" if impl.monitor is None
+                                             else src_name(impl.sources[6])))
+        for sname in sorted(lab.surprises):
+            from teleop.sim.world import SURPRISES
+            print(f"  SURPRISE: {SURPRISES[sname]}")
     print(f"  camera: {cam.width}x{cam.height}, {cam.fps:g} fps, JPEG q{cam.quality}"
           + (", gray" if cam.grayscale else ""))
     if lab.course:
@@ -207,5 +215,8 @@ def serve(lab: Lab, host: str, port: int):
         print(f"  timed task: {t.description},")
         print(f"  face the end wall and hold still there for {t.hold_s:g} s.")
         print("  The clock starts with your first key press.")
+    if impl.templates is not None:
+        print("  Int-Ball starts in its docking station. Give commands in the Task panel,")
+        print("  e.g.  inspect CTB-2   or   inspect end-wall, dock")
     print(f"\n  operator station: {url}   (Ctrl+C to stop)\n")
     web.run_app(app, host=host, port=port, print=None)

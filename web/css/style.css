@@ -89,6 +89,35 @@ td.up { color: var(--warn); }
 #events li.collision { color: var(--bad); }
 #events li.ring { color: var(--ok); }
 
+/* Task panel (steps 4-6) */
+.task form { display: flex; gap: 6px; }
+.task input { flex: 1; min-width: 0; font-family: var(--mono); font-size: 12px; }
+.chips { display: flex; flex-wrap: wrap; gap: 4px; margin: 6px 0; }
+.chips button { font-size: 11px; padding: 1px 7px; border-radius: 10px; color: var(--muted); }
+.tstate { font-family: var(--mono); font-size: 11px; font-weight: 600; padding: 1px 8px; border-radius: 9px;
+  background: var(--panel-2); color: var(--muted); text-transform: uppercase; }
+.tstate.running { color: var(--accent); } .tstate.done { color: var(--ok); }
+.tstate.failed, .tstate.aborted { color: var(--bad); } .tstate.asking { color: #111; background: var(--warn); }
+.task-msg { font-size: 12px; min-height: 1.4em; }
+.task-msg.asking { color: var(--warn); font-weight: 600; } .task-msg.failed { color: var(--bad); }
+.task-goal { font-family: var(--mono); font-size: 11px; color: var(--muted); margin: 3px 0; }
+.task-goal .ok { color: var(--ok); }
+.plan { margin: 4px 0; padding-left: 22px; font-family: var(--mono); font-size: 11.5px; max-height: 190px; overflow-y: auto; }
+.plan li { color: var(--muted); padding: 1px 0; }
+.plan li.done { color: var(--ok); } .plan li.done::after { content: "  ✓"; }
+.plan li.current { color: var(--text); font-weight: 600; }
+.plan li.current small { display: block; font-weight: 400; color: var(--accent); }
+.plan li.failed { color: var(--warn); } .plan li.failed::after { content: "  ✗"; }
+.facts { font-family: var(--mono); font-size: 11px; margin-top: 4px; }
+.facts label { display: block; color: var(--muted); font-family: system-ui, sans-serif; }
+.photos { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; margin-top: 6px; }
+.photos figure { margin: 0; min-width: 0; font-size: 10px; font-family: var(--mono); }
+.photos img { width: 100%; display: block; border-radius: 4px; border: 2px solid var(--ok); }
+.photos figure.bad img { border-color: var(--bad); }
+.photos figcaption { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.photos figure.bad figcaption { color: var(--bad); }
+#events li.task { color: var(--accent); } #events li.surprise { color: var(--warn); }
+
 .keys-now { margin-left: auto; font-family: var(--mono); color: var(--accent); }
 
 @media (max-width: 1100px) {

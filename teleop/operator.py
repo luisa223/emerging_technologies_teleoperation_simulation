@@ -16,6 +16,9 @@ class OperatorSide:
         self.cmd_error: str | None = None
         self.latest: dict[str, Message] = {}     # newest received message per topic
         self._next_cmd = 0.0
+        self.task_id = 0
+        self.task_pending: dict | None = None    # cmd/task not yet confirmed by the robot
+        self._next_task_send = 0.0
 
     def reset(self, now: float):
         self.latest.clear()
@@ -32,12 +35,32 @@ class OperatorSide:
         if prev is not None and msg.topic != "events" and msg.seq < prev.seq:
             return False
         self.latest[msg.topic] = msg
+        if msg.topic == "task/status" and self.task_pending is not None:
+            st = msg.payload
+            p = self.task_pending
+            if st.get("id", 0) >= p["id"] and (not p.get("stop") or st.get("state") != "running"):
+                self.task_pending = None          # the robot has it
         return True
+
+    # ------------------------------------------------------------------ task commands (steps 4-6)
+    def send_task(self, text: str, now: float):
+        self.task_id += 1
+        self.task_pending = {"id": self.task_id, "text": text}
+        self._next_task_send = now
+
+    def stop_task(self, now: float):
+        self.task_pending = {"id": self.task_id, "stop": True}
+        self._next_task_send = now
 
     def commands(self, now: float) -> list[Message]:
         """Periodically turn the keyboard state into a velocity command."""
+        out = []
+        if self.task_pending is not None and now + 1e-9 >= self._next_task_send:
+            # resent until the robot confirms it in task/status (the link may lose it)
+            out.append(self.pub.make("cmd/task", dict(self.task_pending), now))
+            self._next_task_send = now + 2.0
         if now + 1e-9 < self._next_cmd:
-            return []
+            return out
         self._next_cmd = max(self._next_cmd + 1.0 / COMMAND_RATE_HZ, now)
         try:
             cmd = self.keys_to_command(set(self.keys))
@@ -48,4 +71,4 @@ class OperatorSide:
             cmd = VelocityCommand()
             self.cmd_error = f"{type(e).__name__}: {e}"
         self.last_cmd = cmd
-        return [self.pub.make("cmd/velocity", cmd.to_json(), now)]
+        return out + [self.pub.make("cmd/velocity", cmd.to_json(), now)]

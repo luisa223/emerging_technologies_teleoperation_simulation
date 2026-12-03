@@ -71,6 +71,7 @@ function onInit(d) {
   catch (e) { console.error(e); S.sensorError = String(e); }
   S.map = new MapView($('map'), d.world);
   S.map.showTruth = !!d.show_truth;
+  if (d.knowledge) initTask(d.knowledge);
 }
 
 function onOperator(d) {
@@ -84,6 +85,7 @@ function onOperator(d) {
 
 // ------------------------------------------------------------------ camera feed
 async function onImage(hdr, bytes) {
+  if (hdr.topic === 'task/photo') { onPhoto(hdr, bytes); return; }
   if (hdr.topic !== 'camera/image') return;
   if (S.frame && hdr.seq < S.frame.seq) return;
   const bmp = await createImageBitmap(new Blob([bytes], { type: 'image/jpeg' }));
@@ -190,6 +192,7 @@ function onTelemetry(m) {
       $('tm-cmdage').textContent = d.cmd_age_ms > 9999 ? '–' : `${d.cmd_age_ms} ms`;
       break;
     case 'events': onEvent(m); break;
+    case 'task/status': onTaskStatus(d); break;
   }
 }
 
@@ -199,6 +202,9 @@ function onEvent(m) {
   li.className = d.type;
   const t = m.stamp.toFixed(1);
   if (d.type === 'collision') { li.textContent = `${t}s  collision (${d.speed.toFixed(2)} m/s)`; banner('Collision!', 'var(--bad)'); }
+  else if (d.type === 'task') li.textContent = `${t}s  ${d.state}: ${d.text}`;
+  else if (d.type === 'photo') { li.className = d.ok ? 'task' : 'collision'; li.textContent = `${t}s  photo of ${d.obj}: ${d.ok ? 'ok' : d.reason}`; }
+  else if (d.type === 'surprise') { li.textContent = `${t}s  ${d.text}`; banner('Bump!', 'var(--warn)'); }
   else li.textContent = `${t}s  ${JSON.stringify(d)}`;
   $('events').prepend(li);
 }
@@ -242,9 +248,10 @@ const KEYMAP = {
   ArrowUp: 'arrowup', ArrowDown: 'arrowdown',
 };
 function sendKeys() { send({ type: 'keys', keys: [...S.keys] }); }
+const typing = (e) => e.target instanceof HTMLInputElement;      // Task panel: typing must not fly the robot
 window.addEventListener('keydown', (e) => {
   const k = KEYMAP[e.code];
-  if (!k) return;
+  if (!k || typing(e)) return;
   e.preventDefault();
   if (!S.keys.has(k)) { S.keys.add(k); sendKeys(); }
 });
@@ -253,6 +260,65 @@ window.addEventListener('keyup', (e) => {
   if (k && S.keys.delete(k)) sendKeys();
 });
 window.addEventListener('blur', () => { S.keys.clear(); sendKeys(); });
+
+// ------------------------------------------------------------------ task panel (steps 4-6)
+function initTask(k) {
+  $('task-panel').hidden = false;
+  S.map?.setLocations(k.locations);
+  const chips = [...Object.keys(k.objects).map((o) => `inspect ${o}`), 'dock', ...Object.keys(k.locations).filter((l) => l !== 'dock').map((l) => `go to ${l}`)];
+  $('task-chips').innerHTML = chips.map((c) => `<button type="button">${c}</button>`).join('');
+  $('task-chips').querySelectorAll('button').forEach((b) => {
+    b.onclick = () => {
+      const inp = $('task-input');
+      inp.value = inp.value.trim() ? `${inp.value.trim()}, ${b.textContent}` : b.textContent;
+      inp.focus();
+    };
+  });
+  $('task-form').onsubmit = (e) => {
+    e.preventDefault();
+    const text = $('task-input').value.trim();
+    if (!text) return;
+    send({ type: 'task', text });
+    $('task-msg').className = 'task-msg';
+    $('task-msg').textContent = `sent: "${text}" - waiting for Int-Ball ...`;
+    $('task-input').value = '';
+    $('task-input').blur();
+  };
+  $('task-stop').onclick = () => send({ type: 'task_stop' });
+}
+
+function onTaskStatus(st) {
+  if (!st.id) return;
+  $('task-state').textContent = st.state;
+  $('task-state').className = `tstate ${st.state}`;
+  $('task-msg').className = `task-msg ${st.state}`;
+  $('task-msg').textContent = `"${st.text}": ${st.message}` + (st.elapsed != null ? `  (${st.elapsed.toFixed(0)} s)` : '');
+  const belief = new Set(st.belief);
+  $('task-goal').innerHTML = st.goal.length
+    ? 'goal: ' + st.goal.map((g) => `<span class="${belief.has(g) ? 'ok' : ''}">${escapeHtml(g)}</span>`).join(' ')
+    : '';
+  $('task-plan').innerHTML = st.plan.map((a, i) => {
+    let cls = '';
+    if (i < st.index) cls = 'done';
+    else if (i === st.index && st.state === 'running') cls = 'current';
+    else if (i === st.index && st.failed === a) cls = 'failed';
+    const op = cls === 'current' && st.op ? `<small>${escapeHtml(st.op)}</small>` : '';
+    return `<li class="${cls}">${escapeHtml(a)}${op}</li>`;
+  }).join('');
+  $('task-plan').querySelector('.current')?.scrollIntoView({ block: 'nearest' });
+  $('task-facts').textContent = st.belief.join(' ') || '–';
+}
+
+function onPhoto(hdr, bytes) {
+  const url = URL.createObjectURL(new Blob([bytes], { type: 'image/jpeg' }));
+  const fig = document.createElement('figure');
+  if (!hdr.ok) fig.className = 'bad';
+  fig.innerHTML = `<img src="${url}" alt=""><figcaption title="${escapeHtml(hdr.reason || '')}">${escapeHtml(hdr.obj)} ${hdr.ok ? '✓' : '✗ ' + escapeHtml(hdr.reason)}</figcaption>`;
+  fig.querySelector('img').onclick = () => window.open(url);
+  const box = $('task-photos');
+  box.prepend(fig);
+  while (box.children.length > 6) { URL.revokeObjectURL(box.lastChild.querySelector('img').src); box.lastChild.remove(); }
+}
 
 $('tg-follow').onchange = (e) => { S.map.follow = e.target.checked; };
 

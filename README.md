@@ -3,7 +3,9 @@
 Hands-on exercises on teleoperation for the THA course *Emerging Technologies*.
 You fly JAXA's free-flying camera robot **Int-Ball2** through the Japanese
 module *Kibo* of the ISS - first directly, then over a link with delay, jitter
-and packet loss.
+and packet loss (session 1, steps 0-3). Then Int-Ball learns to reason: you give
+high-level commands like `inspect CTB-2, dock` and it plans and acts on its own
+(session 2, steps 4-6).
 
 ![How the browser and the Python code work together](docs/architecture.svg)
 
@@ -38,9 +40,18 @@ errors from your code show up there.
 | 1 Direct teleop | `python3 run.py --step 1` | `exercises/step1_command_mapping.py` | `python3 check.py 1` |
 | 2 The channel | `python3 run.py --step 2 --delay 1000` | `exercises/step2_channel.py` | `python3 check.py 2` |
 | 3 Feel the delay | `python3 run.py --step 3 --delay 0` (then 300, 1000, 3000) | experiment: do the inspection task at each delay | <http://localhost:8080/results> |
+| 4 Action templates: symbols | `python3 run.py --step 4` | `exercises/step4_action_templates.py` | test commands in the file |
+| 5 Action templates: geometry | `python3 run.py --step 5` | `exercises/step5_geometry.py` | test commands in the file |
+| 6 Execution monitoring | `python3 run.py --step 6 --surprise moved` | `exercises/step6_monitoring.py` | test commands in the file |
 
 Stuck on a step? `python3 run.py --step 3 --solution 2` uses the reference
-channel so you can continue.
+channel so you can continue. Steps 4-6 always use the reference keyboard
+mapping and channel, so everybody starts from the same point. Not done with
+step 4? `python3 run.py --step 5 --solution 4`.
+
+In steps 4-6, every sub-task ends with a **Test**: a command to send in the
+Task panel and what you should see in the simulation. The tests are listed at
+the top of each exercise file.
 
 ### Step 2 sub-task by sub-task
 
@@ -90,6 +101,63 @@ only arrives if all its packets do (probability 0.95ⁿ for n packets):
 The same link that barely touches the telemetry almost kills the camera -
 smaller images survive much better.
 
+## Steps 4-6: robot reasoning
+
+From step 4 on, Int-Ball starts in its **docking station** near the hatch, and
+the operator station has a **Task** panel. Type a command (or click the buttons
+below the input) and press Enter:
+
+| Command | Goal for the planner |
+|---|---|
+| `inspect CTB-2` | `(photographed CTB-2)` |
+| `inspect CTB-1 and CTB-3` | `(photographed CTB-1)`, `(photographed CTB-3)` |
+| `go to bay3` | `(at bay3)` |
+| `dock` | `(docked)` |
+| `inspect end-wall, dock` | several goals at once, separated by `,` or `then` |
+
+The command goes up the link (`cmd/task`). Everything else happens **on board**:
+
+1. The planner (`teleop/reasoning/planner.py`) searches for a sequence of
+   actions that reaches the goal, using the **symbolic header** of your action
+   templates (step 4): preconditions and effects as PDDL-like facts.
+2. Actions whose **geometric body** (step 5) returns `None` are impossible
+   and never planned (hybrid planning).
+3. The executive (`teleop/reasoning/executive.py`) runs the operations of each
+   action (`fly_to`, `hold`, `photo`, `latch`, `unlatch`) and, from step 6 on,
+   checks with **your monitoring** whether the expected effects really happened.
+
+What Int-Ball knows - locations, connections, objects and where they can be
+seen from - is in `teleop/reasoning/knowledge.py` (its world model).
+
+| Location | Where |
+|---|---|
+| `dock` | docking station near the hatch (start) |
+| `bay1`, `bay2`, `bay3` | on the aisle in front of the cargo bags CTB-1, CTB-2, CTB-3 |
+| `airlock` | in front of the gap above the JEM airlock (for `end-wall`) |
+
+The Task panel shows the plan with the current action and operation, what
+Int-Ball believes (its symbolic state), and the inspection photos (green frame:
+the object is in the picture, red: it is not). Press **Stop** or any flying
+key to take over manually.
+
+**Surprises** (`--surprise NAME`, repeatable) - things the plan does not expect:
+
+| Name | What happens | Shows |
+|---|---|---|
+| `blocked` | a cargo bag is stowed in the gap in front of the end wall; Int-Ball knows it | hybrid planning: without the feasibility check Int-Ball flies into the bag, with it there is no plan |
+| `bump` | a crew member bumps Int-Ball during its first photo | monitoring: retry |
+| `moved` | the crew moved CTB-2; Int-Ball's world model still has the old position | monitoring: the belief is wrong - ask the operator |
+
+**Bonus (step 6):** the task for `decide` only needs `attempt`. Use `action`
+and `wrong` to react to *what* failed: if `(at ...)` is missing, Int-Ball was
+pushed off course, so replan right away; if `(photographed ...)` is missing
+twice, the world model is probably wrong, so ask the operator.
+
+**Compare with last week:** run `python3 run.py --step 6 --delay 3000` and
+send `inspect end-wall` - the same place as the step 3 task. The time from
+sending the command until the operator sees "done" is saved to
+`results/runs.csv` and shown in orange on <http://localhost:8080/results>.
+
 ## The operator station
 
 The browser page is the system you work on: it shows only what an operator of
@@ -103,6 +171,7 @@ the real Int-Ball would see - everything that came down the (simulated) link.
 | **Link monitor** | Per topic, measured over the last 2 s: messages per second, data rate, latency (receive time − send time) and loss. ↓ downlink (robot → you), ↑ uplink (you → robot). |
 | **Events & faults** | Collisions reported by the robot, and exceptions raised by your code (file and line). |
 | **Status bar** | Connection to Python, the velocity command your `keys_to_command` produced, and the keys currently held. |
+| **Task** (steps 4-6) | Command input, the plan and its progress, Int-Ball's belief, inspection photos. Arrives over the downlink (`task/status`, `task/photo`). |
 
 ## Command line
 
@@ -113,12 +182,13 @@ itself. `python3 run.py --help` lists all options.
 | Option | Meaning |
 |---|---|
 | `--step N` | exercise step 0..3 |
-| `--solution 1,2` | use the reference solution for these exercises; with a letter only up to that sub-task, e.g. `--solution 2b` = delay + jitter (files in `solutions/step1/`, `solutions/step2/`) |
+| `--solution 1,2` | use the reference solution for these exercises; with a letter only up to that sub-task, e.g. `--solution 2b` = delay + jitter (files in `solutions/step1/`, `solutions/step2/`). Steps 4-6: e.g. `--solution 4,5` |
 | `--delay MS`, `--jitter MS`, `--loss PCT` | link properties (from step 2 on - before that the link is ideal) |
 | `--outage START:DUR` | link down for DUR seconds, START seconds after your first key press; can be repeated |
 | `--camera WxH`, `--fps F`, `--quality Q`, `--gray` | camera stream (default 800x600, 10 fps, JPEG quality 75) |
 | `--course` | timed inspection task (always on in step 3, see below) |
 | `--truth` | show the simulator's ground truth in the 3D view (not available in reality) |
+| `--surprise NAME` | steps 4-6: `blocked`, `bump` or `moved` (see above) |
 
 ## The inspection task (step 3)
 
@@ -144,6 +214,7 @@ run.py            start the lab
 check.py          automatic checks for your exercises
 exercises/        <- your code goes here
 teleop/           framework: simulation, robot side, operator side, server
+teleop/reasoning/ on-board reasoning: world model, planner, executive (steps 4-6)
 web/              operator UI (three.js)
 assets/intball2/  Int-Ball2 3D model (JAXA)
 results/          your course runs (CSV)

@@ -240,3 +240,26 @@ def make_kibo_boxes() -> World:
     w.target = Target("end wall", np.array([9.0, -0.3, -0.3]), np.array([9.8, 0.3, 0.3]),
                       description="fly to the end wall of Kibo")
     return w
+
+
+# ---------------------------------------------------------------- surprises (steps 5-6)
+SURPRISES = {
+    "moved": "a crew member moved cargo bag CTB-2 - Int-Ball's world model still has the old position",
+    "blocked": "a cargo bag (CTB-4) is stowed in the gap above the airlock, in front of the end wall - Int-Ball knows it",
+    "bump": "a crew member bumps into Int-Ball during its first photo",
+}
+
+
+def add_known_surprises(w: World, surprises) -> None:
+    """Changes the robot KNOWS about (applied to the true world and the world model)."""
+    if "blocked" in surprises:
+        w.obstacles.append(_box("CTB-4", "bag", [8.3, -0.35, 0.35], [8.75, 0.35, 0.95]))
+
+
+def add_unknown_surprises(w: World, surprises) -> None:
+    """Changes the robot does NOT know about (applied to the true world only)."""
+    if "moved" in surprises:
+        for b in w.obstacles:
+            if b.name == "CTB-2":
+                b.lo, b.hi = np.array([2.0, 0.55, 0.5]), np.array([2.55, 1.05, 1.05])
+

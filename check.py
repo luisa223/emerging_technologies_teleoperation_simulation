@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Self-check for the exercises.   python3 check.py 1   |   python3 check.py 2
 
+(Steps 4-6 have no automatic checks: test them in the simulation.)
+
 Add --solution to check the reference solution instead, or e.g. --solution=2b
 for the reference up to sub-task b.
 """
@@ -31,7 +33,8 @@ def module_name(n):
     if SUB and SUB[0] == str(n) and len(SUB) > 1:
         from teleop.student import SUBSTEPS
         return f"solutions.{SUBSTEPS[n][SUB[1:]]}"
-    return f"{PKG}.{ {1: 'step1_command_mapping', 2: 'step2_channel'}[n] }"
+    from teleop.student import FULL
+    return f"{PKG}.{FULL[n]}"
 
 
 def close(a, b, tol=1e-6):
@@ -117,7 +120,10 @@ if __name__ == "__main__":
     if not steps:
         sys.exit(__doc__)
     for s in steps:
-        {"1": step1, "2": step2}.get(s, lambda: print(f"no automatic checks for step {s}"))()
+        {"1": step1, "2": step2}.get(
+            s, lambda: print(f"no automatic checks for step {s} - test it in the simulation"))()
+    if not results:
+        sys.exit(0)
     ok = sum(results)
     print(f"\n{ok}/{len(results)} checks passed")
     sys.exit(0 if ok == len(results) else 1)

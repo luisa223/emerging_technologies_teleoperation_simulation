@@ -9,6 +9,9 @@ One tick (10 ms of simulation time):
     robot sensors   -> downlink.send          (camera frames: via the renderer)
     downlink.receive-> operator.on_message -> UI
     operator.commands -> uplink.send
+
+From step 4 on, the robot also carries an on-board executive (teleop/reasoning):
+the operator station sends high-level commands (cmd/task) instead of flying.
 """
 from __future__ import annotations
 
@@ -27,7 +30,9 @@ from teleop.linkstats import LinkMonitor
 from teleop.messages import Message
 from teleop.operator import OperatorSide
 from teleop.robot import RobotSide
-from teleop.sim.world import make_kibo
+from teleop.reasoning.executive import Executive
+from teleop.reasoning.knowledge import WorldModel
+from teleop.sim.world import add_known_surprises, add_unknown_surprises, make_kibo
 from teleop.student import Implementation
 
 RESULT_FIELDS = ["finished_at", "step", "delay_ms", "jitter_ms", "loss", "task_time_s",
@@ -64,11 +69,26 @@ class Lab:
 
     def __init__(self, impl: Implementation, results_dir: Path | None = None, seed: int = 0,
                  course: bool = False, outages: list[tuple[float, float]] | None = None,
-                 show_truth: bool = False, log=None):
+                 show_truth: bool = False, log=None, surprises=()):
         self.impl = impl
         self.results_dir = results_dir
-        self.world = make_kibo()
+        self.surprises = set(surprises)
+        self.world = make_kibo()                       # the TRUE world
+        add_known_surprises(self.world, self.surprises)
+        belief_world = copy.deepcopy(self.world)        # what Int-Ball knows (no deep copy of the big SDF needed,
+        belief_world.sdf = self.world.sdf               #  the module itself doesn't change)
+        add_unknown_surprises(self.world, self.surprises)
         self.robot = RobotSide(self.world, self._safe_watchdog, seed=seed)
+        self.model = None
+        self.task_run: dict | None = None
+        if impl.templates is not None:                  # steps 4-6: robot reasoning on board
+            self.model = WorldModel(belief_world)
+            self.robot.start_docked = True
+            self.robot.surprises = self.surprises
+            self.robot.executive = Executive(self.robot, self.model, impl.templates, impl.geometry, impl.monitor,
+                                             on_error=self._error,
+                                             on_event=lambda d: self.robot._event(self.now, d))
+            self.robot.reset(0.0)
         self.op = OperatorSide(impl.keys_to_command)
         self.config = ChannelConfig()
         self.now = 0.0
@@ -173,6 +193,8 @@ class Lab:
         for m in self._receive(self.downlink, self.down_mon, "downlink.receive"):
             if self.op.on_message(m, now):
                 self._to_ui(m)
+                if m.topic == "task/status":
+                    self._on_task_status(m.payload)
 
         for m in self.op.commands(now):
             self._send(self.uplink, self.up_mon, m, "uplink.send")
@@ -220,6 +242,12 @@ class Lab:
         if os.environ.get("TELEOP_DUMP_DIR"):           # debugging: keep the last encoded frame
             Path(os.environ["TELEOP_DUMP_DIR"], "last_frame.jpg").write_bytes(msg.payload)
         self._send(self.downlink, self.down_mon, msg, "downlink.send")
+        pr = self.robot.photo_request
+        if pr is not None and req["stamp"] >= pr["stamp"] - 0.15:   # this frame is the inspection photo
+            self.robot.photo_request = None
+            photo = self.robot.pub.make("task/photo", msg.payload, req["stamp"], format="jpeg", w=w, h=h,
+                                        obj=pr["obj"], ok=pr["ok"], reason=pr["reason"])
+            self._send(self.downlink, self.down_mon, photo, "downlink.send")
 
     # ------------------------------------------------------------------ UI
     def _to_ui(self, m: Message):
@@ -251,12 +279,52 @@ class Lab:
 
     def info(self) -> dict:
         return {"type": "init", "session": self.session, "world": self.world.to_json(),
-                "show_truth": self.show_truth}
+                "show_truth": self.show_truth, "step": self.impl.step,
+                "knowledge": self.model.to_json() if self.model is not None else None}
+
+    # ------------------------------------------------------------------ task runs (steps 4-6)
+    def _on_task_status(self, st: dict):
+        """Seen at the OPERATOR station (after the downlink): the task time is
+        measured from sending the command until the operator learns it is done."""
+        r = self.task_run
+        if r is None or st.get("id") != r["id"]:
+            return
+        if st.get("state") in ("failed", "aborted", "asking"):
+            self.log(f"  task {st['state']}: {st.get('message', '')}")
+            self.task_run = None
+            return
+        if st.get("state") != "done":
+            return
+        self.task_run = None
+        T = self.now - r["t0"]
+        cfg = self.config
+        result = {
+            "finished_at": dt_mod.datetime.now().isoformat(timespec="seconds"),
+            "step": self.impl.step,
+            "delay_ms": cfg.delay_ms, "jitter_ms": cfg.jitter_ms, "loss": cfg.loss,
+            "task_time_s": round(T, 2), "collisions": self.robot.collisions - r["collisions"],
+            "path_m": round(self.robot.path_length - r["path"], 2),
+            "idle_frac": 1.0, "waits": 0, "task": r["text"],
+        }
+        self.log(f"\n  TASK DONE: {r['text']!r} in {T:.1f} s at {cfg.delay_ms:g} ms delay, "
+                 f"{result['collisions']} collisions, path {result['path_m']} m")
+        self._save_result(result)
 
     def handle_ui(self, d: dict):
-        """Input from the operator station: only the keyboard."""
+        """Input from the operator station: the keyboard and (steps 4-6) task commands."""
         if d.get("type") == "keys":
             self.op.keys = {str(k).lower() for k in d.get("keys", [])}
+        elif d.get("type") == "task" and self.model is not None:
+            text = str(d.get("text", "")).strip()[:200]
+            if text:
+                self.op.send_task(text, self.now)
+                if self.t_first_input is None:          # --outage counts from the first command too
+                    self.t_first_input = self.now
+                self.task_run = {"id": self.op.task_id, "text": text, "t0": self.now,
+                                 "collisions": self.robot.collisions, "path": self.robot.path_length}
+                self.log(f"  command sent: {text}")
+        elif d.get("type") == "task_stop" and self.model is not None:
+            self.op.stop_task(self.now)
         elif d.get("type") == "render_error":           # camera renderer in the browser failed
             text = f"camera renderer: {str(d.get('error', '?'))[:200]}"
             if self.errors.get("camera") != text:
@@ -308,8 +376,26 @@ class Lab:
         self.log(f"\n  TASK COMPLETE: {res['task_time_s']:.1f} s at {res['delay_ms']:g} ms delay, "
                  f"{res['collisions']} collisions, idle {100 * res['idle_frac']:.0f} %, "
                  f"{res['waits']} waits, path {res['path_m']} m")
-        if self.results_dir is None:
+        if not self._save_result(r.result):
             return
+        tdir = self.results_dir / "trajectories"
+        tdir.mkdir(exist_ok=True)
+        name = f"{r.result['finished_at'].replace(':', '')}_{int(cfg.delay_ms)}ms.csv"
+        with (tdir / name).open("w", newline="") as fh:
+            w = csv.writer(fh)
+            w.writerow(["t", "x", "y", "z", "commanding"])
+            w.writerows(r.samples)
+        f = self.results_dir / "runs.csv"
+        try:
+            shown = f.relative_to(Path.cwd())
+        except ValueError:
+            shown = f
+        self.log(f"  saved to {shown}" + (f"   compare runs: {self.results_url}" if self.results_url else ""))
+        self.log("  next run: Ctrl+C, then start again (e.g. with another --delay)\n")
+
+    def _save_result(self, result: dict) -> bool:
+        if self.results_dir is None:
+            return False
         self.results_dir.mkdir(parents=True, exist_ok=True)
         f = self.results_dir / "runs.csv"
         if f.exists() and f.read_text().split("\n", 1)[0] != ",".join(RESULT_FIELDS):
@@ -319,20 +405,10 @@ class Lab:
             w = csv.DictWriter(fh, fieldnames=RESULT_FIELDS)
             if new:
                 w.writeheader()
-            w.writerow(r.result)
-        tdir = self.results_dir / "trajectories"
-        tdir.mkdir(exist_ok=True)
-        name = f"{r.result['finished_at'].replace(':', '')}_{int(cfg.delay_ms)}ms.csv"
-        with (tdir / name).open("w", newline="") as fh:
-            w = csv.writer(fh)
-            w.writerow(["t", "x", "y", "z", "commanding"])
-            w.writerows(r.samples)
-        try:
-            shown = f.relative_to(Path.cwd())
-        except ValueError:
-            shown = f
-        self.log(f"  saved to {shown}" + (f"   compare runs: {self.results_url}" if self.results_url else ""))
-        self.log("  next run: Ctrl+C, then start again (e.g. with another --delay)\n")
+            w.writerow(result)
+        if self.model is not None:
+            self.log(f"  saved to results/runs.csv   compare with last week: {self.results_url}\n")
+        return True
 
 
 def read_results(results_dir: Path) -> list[dict]:

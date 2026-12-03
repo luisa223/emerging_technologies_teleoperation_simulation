@@ -40,6 +40,24 @@
   </section>
 
   <section class="side">
+    <div class="panel task" id="task-panel" hidden>
+      <div class="panel-title">
+        <span>Task <small>· planner on board Int-Ball</small></span>
+        <span class="tstate" id="task-state">idle</span>
+      </div>
+      <form id="task-form">
+        <input id="task-input" placeholder="e.g. inspect CTB-2, dock" autocomplete="off" spellcheck="false">
+        <button type="submit">Send</button>
+        <button type="button" id="task-stop">Stop</button>
+      </form>
+      <div class="chips" id="task-chips"></div>
+      <div class="task-msg" id="task-msg"></div>
+      <div class="task-goal" id="task-goal"></div>
+      <ol class="plan" id="task-plan"></ol>
+      <div class="facts"><label>Int-Ball believes</label><span id="task-facts">–</span></div>
+      <div class="photos" id="task-photos"></div>
+    </div>
+
     <div class="panel map">
       <div class="panel-title">
         <span>3D view <small>· from nav/pose</small></span>

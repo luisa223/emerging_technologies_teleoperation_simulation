@@ -31,8 +31,9 @@ TOPICS: dict[str, TopicSpec] = {t.name: t for t in [
     TopicSpec("status", 1, False, "down", "mode, battery, collisions, command age"),
     TopicSpec("events", 0, True, "down", "collisions"),
     TopicSpec("cmd/velocity", 20, False, "up", "body-frame velocity command from the operator"),
-    TopicSpec("cmd/goal", 0, True, "up", "goal position for supervisory control"),
-    TopicSpec("cmd/mode", 0, True, "up", "switch control mode"),
+    TopicSpec("task/status", 2, False, "down", "task execution: plan, progress, belief (steps 4-6)"),
+    TopicSpec("task/photo", 0, False, "down", "inspection photo with the object it should show"),
+    TopicSpec("cmd/task", 0, True, "up", "high-level command for the on-board planner (steps 4-6)"),
 ]}
 
 

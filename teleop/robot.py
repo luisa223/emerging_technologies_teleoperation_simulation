@@ -3,6 +3,11 @@
     uplink msgs ──> command handling ──> watchdog ──> velocity controller ──> fans
                                                                               │
     downlink msgs <── sensor sampling + camera encoding <── simulated world <─┘
+
+From step 4 on, a high-level command (cmd/task) switches Int-Ball to TASK mode:
+the on-board executive (teleop/reasoning/executive.py) plans and sets pose
+goals, a position controller flies there. Any key press of the operator takes
+over again (velocity mode).
 """
 from __future__ import annotations
 
@@ -14,14 +19,17 @@ import numpy as np
 from PIL import Image
 
 from teleop.commands import VelocityCommand
-from teleop.mathutil import quat_from_euler, quat_to_euler
+from teleop.mathutil import quat_from_euler, quat_to_euler, wrap_angle
 from teleop.messages import Message, Publisher, TOPICS
+from teleop.reasoning.knowledge import LOCATIONS, OBJECTS
 from teleop.sim.freeflyer import FreeFlyer
 from teleop.sim.world import World
 
 MAX_SPEED = 0.3          # m/s, hard limit of the onboard controller
 MAX_RATE = 0.8           # rad/s
 CAMERA_HFOV_DEG = 80.0   # Int-Ball2 main camera
+TASK_SPEED = 0.2         # m/s, cruise speed in task mode
+PHOTO_MAX_SPEED = 0.05   # m/s, faster -> blurred photo
 
 
 @dataclass
@@ -44,8 +52,11 @@ class CameraSettings:
 
 class RobotSide:
     def __init__(self, world: World, watchdog, seed: int = 0):
-        self.world = world
+        self.world = world                  # the TRUE world (the simulation)
         self.watchdog = watchdog
+        self.executive = None               # set by the lab from step 4 on
+        self.start_docked = False
+        self.surprises: set[str] = set()
         self.ff = FreeFlyer()
         self.pub = Publisher()
         self.rng = np.random.default_rng(seed)
@@ -59,8 +70,15 @@ class RobotSide:
         self.ff.reset(w.start_pos.copy(), quat_from_euler(0, 0, w.start_yaw))
         self.cmd = VelocityCommand()
         self.cmd_rx_time = -1e9          # when the last velocity command arrived
-        self.mode = "velocity"
-        self.goal = None
+        self.mode = "velocity"              # "velocity" (keyboard) | "task" (on-board executive)
+        self.docked = self.start_docked
+        if self.docked:                     # steps 4-6 start in the docking station
+            self.ff.reset(np.array(LOCATIONS["dock"], float), quat_from_euler(0, 0, 0.0))
+        self.pose_goal = None               # (position, yaw, pitch) for the position controller
+        self.photos_ok: set[str] = set()    # objects with a good photo
+        self.photo_request = None           # next camera frame is sent as a task photo
+        self._bumped = False
+        self._status_due = 0.0
         self.task_done = False
         self.in_target_since: float | None = None   # inspection: when the robot settled at the target
         self.collisions = 0
@@ -83,11 +101,83 @@ class RobotSide:
         if msg.topic == "cmd/velocity":
             self.cmd = VelocityCommand.from_json(msg.payload)
             self.cmd_rx_time = now
-        elif msg.topic == "cmd/mode":
-            self.mode = msg.payload.get("mode", "velocity")
-        elif msg.topic == "cmd/goal":
-            self.goal = np.array(msg.payload["p"], float)
-            self.mode = "goal"
+            if not self.cmd.is_zero() and (self.mode == "task" or self.docked):
+                self.mode, self.docked, self.pose_goal = "velocity", False, None
+                if self.executive is not None:
+                    self.executive.stop("operator took over (keyboard)")
+        elif msg.topic == "cmd/task" and self.executive is not None:
+            d = msg.payload
+            if d.get("stop"):
+                self.executive.stop("stopped by the operator")
+            else:
+                self.mode = "task"
+                self.executive.start(int(d["id"]), str(d.get("text", "")), now)
+
+    # ------------------------------------------------------------------ task mode
+    def _pose_controller(self) -> VelocityCommand:
+        """Fly to pose_goal: P-controller on position (world frame, speed-limited)
+        and on yaw/pitch, as a body-frame velocity command for the velocity controller."""
+        ff = self.ff
+        p, yaw_d, pitch_d = self.pose_goal
+        e = p - ff.pos
+        dist = float(np.linalg.norm(e))
+        v_world = e / dist * min(TASK_SPEED, 0.5 * dist) if dist > 1e-6 else np.zeros(3)
+        v_body = ff.rot.T @ v_world
+        _, pitch, yaw = quat_to_euler(ff.quat)
+        wz = 1.2 * wrap_angle(yaw_d - yaw) * math.cos(pitch)
+        wy = 1.2 * (pitch_d - pitch)
+        return VelocityCommand(*v_body, 0.0, wy, wz)
+
+    def at_pose_goal(self, pos_tol=0.04, ang_tol=math.radians(8)) -> bool:
+        if self.pose_goal is None:
+            return True
+        p, yaw_d, pitch_d = self.pose_goal
+        _, pitch, yaw = quat_to_euler(self.ff.quat)
+        return (np.linalg.norm(p - self.ff.pos) < pos_tol and np.linalg.norm(self.ff.vel) < 0.03
+                and abs(wrap_angle(yaw_d - yaw)) < ang_tol and abs(pitch_d - pitch) < ang_tol)
+
+    def _true_box(self, obj: str):
+        for b in self.world.obstacles:
+            if b.name == obj:
+                return b.lo, b.hi
+        if obj in OBJECTS and "box" in OBJECTS[obj]:
+            return tuple(np.array(v, float) for v in OBJECTS[obj]["box"])
+        return None
+
+    def take_photo(self, obj: str, now: float):
+        """Perception: does the photo really show the object? Checked against the
+        TRUE world (not the robot's belief): object in the field of view, nothing
+        in between, and Int-Ball still enough for a sharp image."""
+        if "bump" in self.surprises and not self._bumped:
+            self._bumped = True
+            self.ff.vel += np.array([0.0, 0.12, 0.06])
+            self.ff.omega += np.array([0.0, 0.0, 0.4])
+            self._event(now, {"type": "surprise", "text": "a crew member bumped into Int-Ball"})
+        ok, reason = False, "not in the image"
+        box = self._true_box(obj)
+        if box is not None:
+            lo, hi = box
+            c = (lo + hi) / 2
+            v = c - self.ff.pos
+            dist = float(np.linalg.norm(v))
+            vc = self.ff.rot.T @ v                     # in camera (body) coordinates
+            hfov = math.radians(CAMERA_HFOV_DEG) / 2
+            vfov = math.atan(math.tan(hfov) * self.camera.height / self.camera.width)
+            in_view = vc[0] > 0 and abs(math.atan2(vc[1], vc[0])) < 0.9 * hfov and abs(math.atan2(vc[2], vc[0])) < 0.9 * vfov
+            if in_view and dist < 3.0:
+                t = self.world.raycast(self.ff.pos, v / dist, dist + 0.5)
+                hit = self.ff.pos + v / dist * t
+                if np.all(hit >= lo - 0.06) and np.all(hit <= hi + 0.06):
+                    ok, reason = True, ""
+                else:
+                    reason = "something is in the way"
+        speed = float(np.linalg.norm(self.ff.vel))
+        if ok and speed > PHOTO_MAX_SPEED:
+            ok, reason = False, f"blurred (moving at {speed:.2f} m/s)"
+        if ok:
+            self.photos_ok.add(obj)
+        self.photo_request = {"obj": obj, "ok": ok, "reason": reason, "stamp": now}
+        self._event(now, {"type": "photo", "obj": obj, "ok": ok, "reason": reason})
 
     # ------------------------------------------------------------------ control
     def _velocity_controller(self, cmd: VelocityCommand):
@@ -112,9 +202,17 @@ class RobotSide:
         return f_body, t_body
 
     def step(self, now: float, dt: float):
-        cmd = self.watchdog(self.cmd, now - self.cmd_rx_time)
-        if self.mode != "velocity":
-            cmd = VelocityCommand()    # supervisory modes come in a later step
+        if self.mode == "task" and self.executive is not None:
+            self.executive.step(now)
+        if self.docked:
+            self.pose_goal = (np.array(LOCATIONS["dock"], float), 0.0, 0.0)
+        if self.mode == "task" or self.docked:
+            if self.pose_goal is None:                     # nothing to do: hold position
+                _, pitch, yaw = quat_to_euler(self.ff.quat)
+                self.pose_goal = (self.ff.pos.copy(), yaw, pitch)
+            cmd = self._pose_controller()                  # autonomous: no watchdog, no operator needed
+        else:
+            cmd = self.watchdog(self.cmd, now - self.cmd_rx_time)
         f, t = self._velocity_controller(cmd)
 
         p_prev = self.ff.pos.copy()
@@ -180,6 +278,11 @@ class RobotSide:
                 "collisions": self.collisions,
                 "cmd_age_ms": int(min(99999, 1000 * (now - self.cmd_rx_time))),
             }, now))
+        ex = self.executive
+        if ex is not None and (self._due("task/status", now) or (ex.changed and now >= self._status_due)):
+            ex.changed = False
+            self._status_due = now + 0.1                   # at most 10 extra updates per second
+            out.append(self.pub.make("task/status", ex.status(now), now))
         return out
 
     def ranges(self, max_range: float = 2.5) -> list[float]:

@@ -5,6 +5,9 @@
     python3 run.py --step 1          use YOUR keyboard mapping (exercises/step1_*.py)
     python3 run.py --step 2          + YOUR channel (exercises/step2_*.py)
     python3 run.py --step 3          feel-the-delay experiment (timed inspection task)
+    python3 run.py --step 4          high-level commands: YOUR action templates (exercises/step4_*.py)
+    python3 run.py --step 5          + YOUR geometric bodies (exercises/step5_*.py)
+    python3 run.py --step 6          + YOUR execution monitoring (exercises/step6_*.py)
 
 The browser page is the operator station. Everything about the experiment
 (link, camera, timed task) is set here on the command line. To change a
@@ -16,6 +19,7 @@ Examples:
     python3 run.py --step 3 --delay 3000
     python3 run.py --step 3 --solution 2 --delay 300
     python3 run.py --step 2 --solution 1,2b       reference up to task 2b (delay + jitter)
+    python3 run.py --step 6 --surprise moved --delay 3000
 """
 import argparse
 import sys
@@ -54,11 +58,12 @@ def main():
     from teleop import student
     from teleop.lab import Lab
     from teleop.server import serve
+    from teleop.sim.world import SURPRISES
 
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--step", type=int, default=0, help="exercise step 0..3 (default 0)")
+    ap.add_argument("--step", type=int, default=0, choices=range(7), metavar="N", help="exercise step 0..6 (default 0)")
     ap.add_argument("--solution", default="", metavar="N[,N]",
-                    help="use the reference solution instead of your code: 1, 2 or both (1,2); "
+                    help="use the reference solution instead of your code, e.g. 1,2 or 4,5; "
                          "a letter stops after that sub-task, e.g. 2b = delay + jitter")
     ap.add_argument("--all-solutions", action="store_true", help=argparse.SUPPRESS)
 
@@ -81,6 +86,9 @@ def main():
                         "in front of it; the clock starts with the first key press (always on in step 3)")
     g.add_argument("--truth", action="store_true",
                    help="show the simulator's ground truth in the 3D view (not available in reality)")
+    g.add_argument("--surprise", action="append", default=[], choices=sorted(SURPRISES),
+                   help="steps 4-6: something the plan does not expect (repeatable): " +
+                        "; ".join(f"{k} = {v}" for k, v in SURPRISES.items()))
 
     g = ap.add_argument_group("server")
     g.add_argument("--port", type=int, default=8080)
@@ -92,8 +100,11 @@ def main():
     except ValueError as e:
         ap.error(str(e))
     impl = student.load(a.step, sol, a.all_solutions)
-    lab = Lab(impl, results_dir=ROOT / "results", course=a.course or a.step >= 3,
-              outages=a.outage, show_truth=a.truth, log=lambda *x: print(*x, flush=True))
+    if a.surprise and a.step < 4:
+        ap.error("--surprise needs --step 4 or higher")
+    lab = Lab(impl, results_dir=ROOT / "results", course=a.course or a.step == 3,
+              outages=a.outage, show_truth=a.truth, log=lambda *x: print(*x, flush=True),
+              surprises=a.surprise)
     lab.set_channel({"delay_ms": a.delay, "jitter_ms": a.jitter, "loss": a.loss / 100.0})
     cam = {}
     if a.camera:
