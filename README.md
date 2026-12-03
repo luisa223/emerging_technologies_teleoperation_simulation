@@ -41,7 +41,7 @@ errors from your code show up there.
 | 2 The channel | `python3 run.py --step 2 --delay 1000` | `exercises/step2_channel.py` | `python3 check.py 2` |
 | 3 Feel the delay | `python3 run.py --step 3 --delay 0` (then 300, 1000, 3000) | experiment: do the inspection task at each delay | <http://localhost:8080/results> |
 | 4 Action templates: symbols | `python3 run.py --step 4` | `exercises/step4_action_templates.py` | test commands in the file |
-| 5 Action templates: geometry | `python3 run.py --step 5` | `exercises/step5_geometry.py` | test commands in the file |
+| 5 Action templates: geometry of fly | `python3 run.py --step 5 --surprise blocked` | `exercises/step5_geometry.py` | test commands in the file |
 | 6 Execution monitoring | `python3 run.py --step 6 --surprise moved` | `exercises/step6_monitoring.py` | test commands in the file |
 
 Stuck on a step? `python3 run.py --step 3 --solution 2` uses the reference
@@ -113,6 +113,7 @@ below the input) and press Enter:
 | `inspect CTB-1 and CTB-3` | `(photographed CTB-1)`, `(photographed CTB-3)` |
 | `go to bay3` | `(at bay3)` |
 | `dock` | `(docked)` |
+| `CTB-2 is at bay1` | no goal: tells Int-Ball where the bag is now (step 6) |
 | `inspect end-wall, dock` | several goals at once, separated by `,` or `then` |
 
 The command goes up the link (`cmd/task`). Everything else happens **on board**:
@@ -121,7 +122,8 @@ The command goes up the link (`cmd/task`). Everything else happens **on board**:
    actions that reaches the goal, using the **symbolic header** of your action
    templates (step 4): preconditions and effects as PDDL-like facts.
 2. Actions whose **geometric body** (step 5) returns `None` are impossible
-   and never planned (hybrid planning).
+   and never planned (hybrid planning). In step 5 you write the body of `fly`;
+   in step 4 a basic one is used (straight line only, no detours).
 3. The executive (`teleop/reasoning/executive.py`) runs the operations of each
    action (`fly_to`, `hold`, `photo`, `latch`, `unlatch`) and, from step 6 on,
    checks with **your monitoring** whether the expected effects really happened.
@@ -144,14 +146,15 @@ key to take over manually.
 
 | Name | What happens | Shows |
 |---|---|---|
-| `blocked` | a cargo bag is stowed in the gap in front of the end wall; Int-Ball knows it | hybrid planning: without the feasibility check Int-Ball flies into the bag, with it there is no plan |
+| `blocked` | a cargo bag is strapped to the floor of the aisle between bay2 and bay3; Int-Ball knows it | hybrid planning: without the check Int-Ball flies into the bag; with it, `fly(bay2, bay3)` is impossible; with a detour, Int-Ball flies over it |
+| `push` | a crew member pushes Int-Ball aside after its first flight | monitoring: `(at ...)` is wrong - retry or replan |
 | `bump` | a crew member bumps Int-Ball during its first photo | monitoring: retry |
-| `moved` | the crew moved CTB-2; Int-Ball's world model still has the old position | monitoring: the belief is wrong - ask the operator |
+| `moved` | the crew moved CTB-2 (now near bay1); Int-Ball's world model still has the old position | monitoring: the belief is wrong - ask the operator, who answers `CTB-2 is at bay1` |
 
-**Bonus (step 6):** the task for `decide` only needs `attempt`. Use `action`
-and `wrong` to react to *what* failed: if `(at ...)` is missing, Int-Ball was
-pushed off course, so replan right away; if `(photographed ...)` is missing
-twice, the world model is probably wrong, so ask the operator.
+**Telling Int-Ball something (step 6):** `CTB-2 is at bay1` is not a goal but
+knowledge from the operator. Int-Ball looks for the bag near bay1 with its
+camera and, if it finds it, updates its world model. Combine it with a goal:
+`CTB-2 is at bay1, inspect CTB-2`.
 
 **Compare with last week:** run `python3 run.py --step 6 --delay 3000` and
 send `inspect end-wall` - the same place as the step 3 task. The time from
@@ -188,7 +191,7 @@ itself. `python3 run.py --help` lists all options.
 | `--camera WxH`, `--fps F`, `--quality Q`, `--gray` | camera stream (default 800x600, 10 fps, JPEG quality 75) |
 | `--course` | timed inspection task (always on in step 3, see below) |
 | `--truth` | show the simulator's ground truth in the 3D view (not available in reality) |
-| `--surprise NAME` | steps 4-6: `blocked`, `bump` or `moved` (see above) |
+| `--surprise NAME` | steps 4-6: `blocked`, `bump`, `push` or `moved` (see above) |
 
 ## The inspection task (step 3)
 

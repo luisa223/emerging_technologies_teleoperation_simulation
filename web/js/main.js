@@ -265,8 +265,14 @@ window.addEventListener('blur', () => { S.keys.clear(); sendKeys(); });
 function initTask(k) {
   $('task-panel').hidden = false;
   S.map?.setLocations(k.locations);
-  const chips = [...Object.keys(k.objects).map((o) => `inspect ${o}`), 'dock', ...Object.keys(k.locations).filter((l) => l !== 'dock').map((l) => `go to ${l}`)];
-  $('task-chips').innerHTML = chips.map((c) => `<button type="button">${c}</button>`).join('');
+  // one row per kind: inspect ..., go to ..., dock
+  const groups = [
+    Object.keys(k.objects).map((o) => `inspect ${o}`),
+    Object.keys(k.locations).filter((l) => l !== 'dock').map((l) => `go to ${l}`),
+    ['dock'],
+  ];
+  $('task-chips').innerHTML = groups.map((g) => g.map((c) => `<button type="button">${c}</button>`).join(''))
+    .join('<span class="chip-break"></span>');
   $('task-chips').querySelectorAll('button').forEach((b) => {
     b.onclick = () => {
       const inp = $('task-input');
@@ -292,7 +298,8 @@ function onTaskStatus(st) {
   $('task-state').textContent = st.state;
   $('task-state').className = `tstate ${st.state}`;
   $('task-msg').className = `task-msg ${st.state}`;
-  $('task-msg').textContent = `"${st.text}": ${st.message}` + (st.elapsed != null ? `  (${st.elapsed.toFixed(0)} s)` : '');
+  $('task-msg').textContent = `"${st.text}": ${st.message}` + (st.elapsed != null ? `  (${st.elapsed.toFixed(0)} s)` : '')
+    + (st.monitoring ? `  [checks: ${st.monitored.join(', ') || 'nothing'} · retries ${st.retries} · replans ${st.replans}]` : '');
   const belief = new Set(st.belief);
   $('task-goal').innerHTML = st.goal.length
     ? 'goal: ' + st.goal.map((g) => `<span class="${belief.has(g) ? 'ok' : ''}">${escapeHtml(g)}</span>`).join(' ')

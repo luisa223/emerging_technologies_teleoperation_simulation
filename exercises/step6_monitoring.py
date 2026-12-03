@@ -1,42 +1,42 @@
 """STEP 6 - Execution monitoring: did the action really work?
 
-First try:  python3 run.py --step 6 --surprise moved,  inspect CTB-2
-CTB-2 was moved, Int-Ball doesn't know - it says "done". Look at the photo!
+After every action Int-Ball can check its expected effects against what its
+sensors say. You decide WHAT it checks and HOW it reacts. No programming -
+change the two settings below, PREDICT what will happen, then test it.
 
-After every action Int-Ball observes what it can measure (position, dock
-latch, photos) and calls:
-  check_effects(expected_add, expected_delete, observed) -> set of wrong facts
-                                                            (empty = it worked)
-  decide(action, wrong, attempt) -> "retry" | "replan" | "ask"
-      attempt: how often this action has failed so far (1, 2, ...)
+    MONITORED   the facts Int-Ball checks after each action, by name:
+                "at"            where it is              (position)
+                "docked" / "undocked"                    (dock latch)
+                "photographed"  does the photo show it?  (image check)
+    RECOVERY    what to do at the 1st, 2nd, ... failure of the same action;
+                after the list: ask.
+                "retry"   do the same action again
+                "replan"  plan again from what the sensors say
+                "ask"     stop and ask the operator
 
-Python sets - like in maths, with operators:
-    a = {"(at bay2)", "(undocked)"}      b = {"(at bay2)", "(docked)"}
-    a - b   in a but not in b   -> {"(undocked)"}
-    a & b   in both             -> {"(at bay2)"}
-    a | b   in a or b ("plus")  -> {"(at bay2)", "(undocked)", "(docked)"}
-    Careful: a + b does NOT work for sets - use a | b.   Empty set: set()
+Run:  python3 run.py --step 6 --surprise moved     (or bump, push)
+Restart after every change. The Task panel shows the retries and replans.
 
 TODO (step 6):
-  a) check_effects: expected facts that are missing + deleted facts still
-     there.
-     Test:  --surprise moved,  inspect CTB-2  -> ASKING instead of "done"
-  b) decide: retry once, then replan once, then ask.
-     Test:  --surprise bump   -> blurred photo, retry works
-            --surprise moved  -> retry, replan, then ASKING
-     For b) you only need attempt. action and wrong are for the bonus.
-  Optionally: react to WHAT failed, e.g. "(at ...)" missing (Int-Ball was pushed
-     off course) -> replan right away; "(photographed ...)" missing twice
-     (the world model is probably wrong) -> ask the operator.
+  a) Monitoring only finds what it checks. With MONITORED empty:
+       --surprise moved,  inspect CTB-2   (the crew moved CTB-2)
+       --surprise push,   go to bay3      (a crew member pushes Int-Ball aside)
+     Int-Ball says "done" both times. Is it? (Photo, 3D view.)
+     Which facts must be checked to catch each? Add them and test again.
+     Could Int-Ball just check everything? Try adding "connected".
+  b) Recovery is a trade-off. For each RECOVERY below, first predict, then
+     test with --surprise bump (blurred photo) and --surprise moved:
+       ["ask"]
+       ["retry", "ask"]
+       ["retry", "replan", "ask"]
+       ["retry", "retry", "retry", "ask"]
+     How often did the operator have to help? How long did it take?
+     Which setting would you fly with?
+  c) When Int-Ball asks about CTB-2: help it. Send
+       CTB-2 is at bay1, inspect CTB-2
+     Int-Ball looks for the bag near bay1, updates its world model, photo green.
 """
 
+MONITORED = set()          # e.g. {"at", "photographed"}
 
-def check_effects(expected_add, expected_delete, observed):
-    wrong = set()
-    # TODO a)
-    return wrong
-
-
-def decide(action, wrong, attempt):
-    # TODO b)
-    return "ask"
+RECOVERY = ["ask"]         # e.g. ["retry", "ask"]

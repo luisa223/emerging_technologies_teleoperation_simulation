@@ -244,16 +244,17 @@ def make_kibo_boxes() -> World:
 
 # ---------------------------------------------------------------- surprises (steps 5-6)
 SURPRISES = {
-    "moved": "a crew member moved cargo bag CTB-2 - Int-Ball's world model still has the old position",
-    "blocked": "a cargo bag (CTB-4) is stowed in the gap above the airlock, in front of the end wall - Int-Ball knows it",
+    "moved": "a crew member moved cargo bag CTB-2 (it is now near bay1) - Int-Ball's world model still has the old position",
+    "blocked": "a cargo bag (CTB-4) is strapped to the floor of the aisle between bay2 and bay3 - Int-Ball knows it; there is room above it",
     "bump": "a crew member bumps into Int-Ball during its first photo",
+    "push": "a crew member pushes Int-Ball aside when it arrives after the last flight of a task",
 }
 
 
 def add_known_surprises(w: World, surprises) -> None:
     """Changes the robot KNOWS about (applied to the true world and the world model)."""
     if "blocked" in surprises:
-        w.obstacles.append(_box("CTB-4", "bag", [8.3, -0.35, 0.35], [8.75, 0.35, 0.95]))
+        w.obstacles.append(_box("CTB-4", "bag", [5.9, -0.85, -0.9], [6.2, 0.85, 0.2]))
 
 
 def add_unknown_surprises(w: World, surprises) -> None:
@@ -261,5 +262,5 @@ def add_unknown_surprises(w: World, surprises) -> None:
     if "moved" in surprises:
         for b in w.obstacles:
             if b.name == "CTB-2":
-                b.lo, b.hi = np.array([2.0, 0.55, 0.5]), np.array([2.55, 1.05, 1.05])
+                b.lo, b.hi = np.array([2.7, 0.55, 0.5]), np.array([3.25, 1.05, 1.05])
 

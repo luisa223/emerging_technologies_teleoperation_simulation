@@ -108,6 +108,15 @@ class WorldModel:
             return list(self.objects)
         raise ValueError(f"unknown parameter type {typ!r} - use 'location' or 'object'")
 
+    def move_object(self, obj: str, lo, hi, seen_from: str) -> None:
+        """Update the belief: obj is now at box (lo, hi), inspected from seen_from
+        (e.g. after the operator said where the crew put it)."""
+        o = self.objects[obj]
+        o.lo, o.hi, o.seen_from = np.array(lo, float), np.array(hi, float), seen_from
+        for b in self.world.obstacles:
+            if b.name == obj:
+                b.lo, b.hi = o.lo.copy(), o.hi.copy()
+
     # ------------------------------------------------------------------ geometry
     def position(self, location: str) -> np.ndarray:
         return self.locations[location].copy()

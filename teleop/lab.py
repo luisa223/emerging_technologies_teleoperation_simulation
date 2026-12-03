@@ -296,6 +296,9 @@ class Lab:
         if st.get("state") != "done":
             return
         self.task_run = None
+        if not st.get("executed"):
+            self.log(f"  {st.get('message', 'nothing to do')} - not recorded")
+            return
         T = self.now - r["t0"]
         cfg = self.config
         result = {

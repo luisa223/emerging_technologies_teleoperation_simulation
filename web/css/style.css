@@ -94,6 +94,7 @@ td.up { color: var(--warn); }
 .task input { flex: 1; min-width: 0; font-family: var(--mono); font-size: 12px; }
 .chips { display: flex; flex-wrap: wrap; gap: 4px; margin: 6px 0; }
 .chips button { font-size: 11px; padding: 1px 7px; border-radius: 10px; color: var(--muted); }
+.chips .chip-break { flex-basis: 100%; height: 0; }
 .tstate { font-family: var(--mono); font-size: 11px; font-weight: 600; padding: 1px 8px; border-radius: 9px;
   background: var(--panel-2); color: var(--muted); text-transform: uppercase; }
 .tstate.running { color: var(--accent); } .tstate.done { color: var(--ok); }

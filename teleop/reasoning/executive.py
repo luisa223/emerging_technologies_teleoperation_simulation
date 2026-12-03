@@ -7,7 +7,11 @@ plan into motion, and checks after every action whether it worked.
                             observe the world   (pose, dock latch, photos)
                             monitoring: expected effects == observed?
                                yes -> next action
-                               no  -> retry / replan / ask the operator
+                               no  -> RECOVERY: retry / replan / ask the operator
+
+Monitoring (step 6) is configured by the students in exercises/step6_monitoring.py:
+    MONITORED   which facts are checked after each action, e.g. {"at", "photographed"}
+    RECOVERY    what to do at the 1st, 2nd, ... failure of the same action
 
 Operations (what the geometric bodies of the action templates return):
     ("fly_to", position, yaw=None, pitch=0.0)   fly there; yaw None = face the direction of flight
@@ -30,6 +34,13 @@ AT_TOLERANCE = 0.25          # m: "at a location" if this close
 LATCH_DISTANCE = 0.08        # m: the dock latch only closes this close to the dock
 FLY_TIMEOUT_S = 40.0
 MAX_REPLANS = 3
+MEASURABLE = {"at", "docked", "undocked", "photographed"}   # facts Int-Ball has a sensor for
+REACTIONS = ("retry", "replan", "ask")
+
+
+def fact_name(fact: str) -> str:
+    """'(at bay2)' -> 'at'"""
+    return fact.strip("()").split()[0]
 
 
 class TaskError(Exception):
@@ -65,6 +76,7 @@ class Executive:
         self.op_failed = ""
         self.attempts: dict[str, int] = {}
         self.replans = 0
+        self.retries = 0
         self.explored = 0
         self.done_actions: list[str] = []
         self.failed_action = ""
@@ -83,20 +95,39 @@ class Executive:
         self.reset_task()
         self.t_start = now
         self.robot.photos_ok.clear()                 # a new command wants new photos
-        self.belief = self.static | self.observe()   # start from what the robot sees now
+        try:
+            self.goal, updates = commands.parse_command(text, self.model.locations, self.model.objects)
+        except ValueError as e:
+            self._set("failed", f"command not understood: {e}")
+            return
+        told = []
+        for obj, loc in updates:                     # the operator tells Int-Ball where something is
+            box = self.robot.search(obj, self.model.position(loc))
+            if box is None:
+                self._set("failed", f"I looked for {obj} near {loc} but can't see it - world model unchanged")
+                return
+            self.model.move_object(obj, box[0], box[1], loc)
+            told.append(f"{obj} is near {loc}")
+        if told:
+            self.static = self.model.static_facts()
+            self.on_event({"type": "task", "state": "learned", "text": "world model updated: " + ", ".join(told)})
+        self.check_settings()
+        self._observe_belief()
+        if told and not self.goal:
+            self._set("done", "thanks - world model updated: " + ", ".join(told))
+            return
+        self._make_plan(now, first=True)
+
+    def _observe_belief(self):
+        """Belief = what the robot knows for sure (static facts) + what it sees now."""
+        self.belief = self.static | self.observe()
         self.return_to = None
         if not any(f.startswith("(at ") for f in self.belief):
-            # Between two locations (e.g. the previous task was interrupted): go back to the
+            # Between two locations (interrupted, or pushed aside): go back to the
             # nearest one first, and plan from there.
             name = min(self.model.locations, key=lambda l: np.linalg.norm(self.robot.ff.pos - self.model.locations[l]))
             self.belief.add(f"(at {name})")
             self.return_to = self.model.position(name)
-        try:
-            self.goal = commands.parse(text, self.model.locations, self.model.objects)
-        except ValueError as e:
-            self._set("failed", f"command not understood: {e}")
-            return
-        self._make_plan(now, first=True)
 
     def stop(self, reason: str):
         if self.state in ("running", "asking"):
@@ -133,6 +164,10 @@ class Executive:
             self._set("failed", f"no plan found ({self.explored} states explored).{why}")
             return
         self.plan, self.index, self.ops = steps, 0, None
+        if not steps and first:
+            # The goal already holds (e.g. "dock" while docked): no action needed.
+            self._set("done", f"nothing to do: {' '.join(sorted(self.goal))} is already true")
+            return
         word = "plan" if first else "new plan"
         self._set("running", f"{word}: {len(steps)} actions, {self.explored} states explored in {ms:.0f} ms")
         if not steps:
@@ -219,19 +254,19 @@ class Executive:
     def _end_action(self, now):
         a = self.plan[self.index]
         self.ops, self.op_index = None, 0
+        self.robot.after_action(a.name, now, last=self.index == len(self.plan) - 1)   # surprises (simulation only)
         observed = self.observe()
         expected = planner.apply(frozenset(self.belief), a)
 
-        wrong = set()                                  # no monitoring: assume the action worked
-        if self.monitor is not None:
-            try:
-                wrong = set(self.monitor.check_effects(set(a.add), set(a.delete), self.static | observed) or ())
-            except Exception as e:
-                self.on_error("check_effects", e)
-                self._set("failed", f"error in check_effects: {type(e).__name__}: {e}")
-                return
+        # Monitoring: the expected effects that are checked but not observed. Nothing
+        # checked (no monitoring): Int-Ball assumes the action worked.
+        checked = self.monitored()
+        wrong = {f for f in a.add if fact_name(f) in checked and f not in observed}
         # Nothing wrong: the belief follows the plan. Something wrong: trust the sensors.
-        self.belief = set(expected) if not wrong else self.static | observed
+        if wrong:
+            self._observe_belief()
+        else:
+            self.belief = set(expected)
 
         if not wrong:
             self.done_actions.append(a.name)
@@ -248,14 +283,11 @@ class Executive:
         detail = f"{a.name}: expected {', '.join(sorted(wrong))} - not what the sensors say"
         if self.op_failed:
             detail += f" ({self.op_failed})"
-        try:
-            decision = str(self.monitor.decide(a.name, wrong, n)).lower()
-        except Exception as e:
-            self.on_error("decide", e)
-            self._set("failed", f"error in decide: {type(e).__name__}: {e}")
-            return
-        self.on_event({"type": "task", "state": "monitor", "text": f"{detail} -> {decision} (attempt {n})"})
+        steps = self.recovery()
+        decision = steps[n - 1] if n <= len(steps) else "ask"
+        self.on_event({"type": "task", "state": "monitor", "text": f"{detail} -> {decision} (failure {n})"})
         if decision == "retry":
+            self.retries += 1
             self.message, self.changed = f"retry {a.name} (attempt {n + 1})", True
         elif decision == "replan":
             self.replans += 1
@@ -263,14 +295,34 @@ class Executive:
                 self._ask(a, f"{detail}. Replanned {MAX_REPLANS} times without success.")
             else:
                 self._make_plan(now)
-        elif decision == "ask":
-            self._ask(a, detail)
         else:
-            self._set("failed", f"decide() returned {decision!r} - use 'retry', 'replan' or 'ask'")
+            self._ask(a, detail)
 
     def _ask(self, action, detail):
         self.failed_action = action.name
         self._set("asking", f"{detail}. Please help: send a new command.")
+
+    # ------------------------------------------------------------------ the students' settings (step 6)
+    def monitored(self) -> set[str]:
+        if self.monitor is None:
+            return set()
+        return {str(n).strip("() ") for n in (getattr(self.monitor, "MONITORED", None) or ())}
+
+    def recovery(self) -> list[str]:
+        steps = getattr(self.monitor, "RECOVERY", None) or []
+        steps = [steps] if isinstance(steps, str) else list(steps)
+        return [str(x).lower().strip() for x in steps]
+
+    def check_settings(self):
+        """Report settings Int-Ball can't use (shown as events in the operator station)."""
+        for name in sorted(self.monitored() - MEASURABLE):
+            self.on_event({"type": "task", "state": "monitor",
+                           "text": f"MONITORED: Int-Ball has no sensor for {name!r} - it can only check "
+                                   f"{', '.join(sorted(MEASURABLE))}. Ignored."})
+        for x in self.recovery():
+            if x not in REACTIONS:
+                self.on_event({"type": "task", "state": "monitor",
+                               "text": f"RECOVERY: {x!r} is unknown - use 'retry', 'replan' or 'ask'. Treated as 'ask'."})
 
     # ------------------------------------------------------------------ status
     def status(self, now: float) -> dict:
@@ -284,4 +336,6 @@ class Executive:
                 "goal": sorted(self.goal), "plan": [a.name for a in self.plan], "index": self.index,
                 "current": cur, "op": op, "failed": self.failed_action, "belief": dyn,
                 "explored": self.explored, "monitoring": self.monitor is not None,
+                "monitored": sorted(self.monitored()), "retries": self.retries, "replans": self.replans,
+                "executed": len(self.done_actions),
                 "elapsed": round(now - self.t_start, 1) if self.t_start is not None and self.state == "running" else None}

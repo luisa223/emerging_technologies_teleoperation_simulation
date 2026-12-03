@@ -78,6 +78,7 @@ class RobotSide:
         self.photos_ok: set[str] = set()    # objects with a good photo
         self.photo_request = None           # next camera frame is sent as a task photo
         self._bumped = False
+        self._pushed = False
         self._status_due = 0.0
         self.task_done = False
         self.in_target_since: float | None = None   # inspection: when the robot settled at the target
@@ -143,6 +144,24 @@ class RobotSide:
         if obj in OBJECTS and "box" in OBJECTS[obj]:
             return tuple(np.array(v, float) for v in OBJECTS[obj]["box"])
         return None
+
+    def search(self, obj: str, near, radius: float = 1.0):
+        """Perception: look around near a position for obj. Returns its box (lo, hi)
+        if it is really there (checked against the TRUE world), else None."""
+        box = self._true_box(obj)
+        if box is None:
+            return None
+        c = (box[0] + box[1]) / 2
+        return box if abs(float(c[0]) - float(np.asarray(near)[0])) < radius else None
+
+    def after_action(self, action: str, now: float, last: bool = False):
+        """Called by the executive when an action's operations are finished, just
+        before it observes the world (surprise "push": after the last flight of a task)."""
+        if "push" in self.surprises and not self._pushed and last and action.startswith("fly("):
+            self._pushed = True
+            self.ff.pos = self.ff.pos + np.array([0.0, 0.45, 0.0])
+            self.ff.vel = np.zeros(3)
+            self._event(now, {"type": "surprise", "text": "a crew member pushed Int-Ball aside"})
 
     def take_photo(self, obj: str, now: float):
         """Perception: does the photo really show the object? Checked against the

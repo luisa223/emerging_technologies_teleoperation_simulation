@@ -202,7 +202,8 @@ def serve(lab: Lab, host: str, port: int):
               + "".join(f", outage {s:g}s+{d:g}s" for s, d in lab.outages))
     if impl.templates is not None:
         print(f"  action templates (4): {src_name(impl.sources[4])}")
-        print(f"  geometric bodies (5): {src_name(impl.sources[5])}")
+        print("  geometric bodies (5): " + ("basic - fly only in a straight line, no detours"
+                                             if impl.sources[5] == "builtin" else src_name(impl.sources[5])))
         print(f"  monitoring (6):       " + ("none - Int-Ball assumes every action works" if impl.monitor is None
                                              else src_name(impl.sources[6])))
         for sname in sorted(lab.surprises):

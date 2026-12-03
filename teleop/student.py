@@ -36,7 +36,7 @@ class Implementation:
     watchdog: Callable
     templates: object = None            # step 4: module with the symbolic headers (None before step 4)
     geometry: object = None             # step 5: module with the geometric bodies
-    monitor: object = None              # step 6: module with check_effects/decide (None = no monitoring)
+    monitor: object = None              # step 6: module with check_effects + decide (None = no monitoring)
 
 
 def _module(pkg: str, name: str):
@@ -103,9 +103,10 @@ def load(step: int, use_solutions: dict[int, str] | None = None, all_solutions: 
     # Steps 4-6: robot reasoning (action templates, geometry, monitoring)
     if step >= 4:
         impl.templates = module(4)
-        if sources[5] == "builtin":                 # step 4: geometric bodies from the reference
-            sources[5] = "solutions"
-        impl.geometry = module(5)
+        if sources[5] == "builtin":                 # step 4: basic bodies (fly without detours)
+            impl.geometry = _module("teleop.reasoning", "basic_geometry")
+        else:
+            impl.geometry = module(5)
         if sources[6] != "builtin":                 # before step 6: no monitoring (open loop)
             impl.monitor = module(6)
     else:
