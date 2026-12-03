@@ -33,6 +33,7 @@ from teleop.reasoning.templates import GroundAction, ground, templates_in
 AT_TOLERANCE = 0.25          # m: "at a location" if this close
 LATCH_DISTANCE = 0.08        # m: the dock latch only closes this close to the dock
 FLY_TIMEOUT_S = 40.0
+SHORT_MOVE_M = 0.5       # fly_to without a heading: shorter moves keep the heading (no turning around)
 MAX_REPLANS = 3
 MEASURABLE = {"at", "docked", "undocked", "photographed"}   # facts Int-Ball has a sensor for
 REACTIONS = ("retry", "replan", "ask")
@@ -164,6 +165,11 @@ class Executive:
             self._set("failed", f"no plan found ({self.explored} states explored).{why}")
             return
         self.plan, self.index, self.ops = steps, 0, None
+        if not steps and self.return_to is not None:
+            # The goal holds at the nearest location, but Int-Ball is off it
+            # (e.g. pushed aside): fly back there, then done.
+            self._set("running", "goal holds at the nearest location - flying back there first")
+            return
         if not steps and first:
             # The goal already holds (e.g. "dock" while docked): no action needed.
             self._set("done", f"nothing to do: {' '.join(sorted(self.goal))} is already true")
@@ -193,6 +199,17 @@ class Executive:
         """Called by the robot every tick while a task is active."""
         if self.state != "running":
             return
+        if not self.plan:                         # empty plan: only fly back (see _make_plan)
+            if self.ops is None:
+                self.ops, self.op_index, self.op_t0, self.op_failed = [("fly_to", self.return_to)], 0, now, ""
+                self.return_to = None
+            if self._run_op(self.ops[0], now):
+                self.ops = None
+                if self.op_failed:
+                    self._set("failed", self.op_failed)
+                else:
+                    self._finish(now)
+            return
         if self.ops is None:
             self._begin_action(now)
         while self.op_index < len(self.ops) and not self.op_failed:
@@ -220,7 +237,7 @@ class Executive:
             pitch = op[3] if len(op) > 3 else 0.0
             if yaw is None:
                 d = p - r.ff.pos
-                yaw = math.atan2(d[1], d[0]) if np.linalg.norm(d[:2]) > 0.2 else quat_to_euler(r.ff.quat)[2]
+                yaw = math.atan2(d[1], d[0]) if np.linalg.norm(d[:2]) > SHORT_MOVE_M else quat_to_euler(r.ff.quat)[2]
                 if r.pose_goal is not None and r.pose_goal[0] is not None and np.allclose(r.pose_goal[0], p):
                     yaw = r.pose_goal[1]          # keep the heading chosen at the start of this op
             r.pose_goal = (p, float(yaw), float(pitch))
@@ -254,7 +271,8 @@ class Executive:
     def _end_action(self, now):
         a = self.plan[self.index]
         self.ops, self.op_index = None, 0
-        self.robot.after_action(a.name, now, last=self.index == len(self.plan) - 1)   # surprises (simulation only)
+        last_fly = not any(b.name.startswith("fly(") for b in self.plan[self.index + 1:])
+        self.robot.after_action(a.name, now, last=last_fly)   # surprises (simulation only)
         observed = self.observe()
         expected = planner.apply(frozenset(self.belief), a)
 

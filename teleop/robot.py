@@ -29,6 +29,7 @@ MAX_SPEED = 0.3          # m/s, hard limit of the onboard controller
 MAX_RATE = 0.8           # rad/s
 CAMERA_HFOV_DEG = 80.0   # Int-Ball2 main camera
 TASK_SPEED = 0.2         # m/s, cruise speed in task mode
+APPROACH_GAIN = 1.0      # 1/s, task mode: slow down over the last TASK_SPEED/APPROACH_GAIN metres
 PHOTO_MAX_SPEED = 0.05   # m/s, faster -> blurred photo
 
 
@@ -122,7 +123,7 @@ class RobotSide:
         p, yaw_d, pitch_d = self.pose_goal
         e = p - ff.pos
         dist = float(np.linalg.norm(e))
-        v_world = e / dist * min(TASK_SPEED, 0.5 * dist) if dist > 1e-6 else np.zeros(3)
+        v_world = e / dist * min(TASK_SPEED, APPROACH_GAIN * dist) if dist > 1e-6 else np.zeros(3)
         v_body = ff.rot.T @ v_world
         _, pitch, yaw = quat_to_euler(ff.quat)
         wz = 1.2 * wrap_angle(yaw_d - yaw) * math.cos(pitch)
@@ -156,11 +157,12 @@ class RobotSide:
 
     def after_action(self, action: str, now: float, last: bool = False):
         """Called by the executive when an action's operations are finished, just
-        before it observes the world (surprise "push": after the last flight of a task)."""
+        before it observes the world (surprise "push": after the last fly action of a plan)."""
         if "push" in self.surprises and not self._pushed and last and action.startswith("fly("):
             self._pushed = True
             self.ff.pos = self.ff.pos + np.array([0.0, 0.45, 0.0])
             self.ff.vel = np.zeros(3)
+            self.pose_goal = None                 # don't fly back by itself: hold where it was pushed to
             self._event(now, {"type": "surprise", "text": "a crew member pushed Int-Ball aside"})
 
     def take_photo(self, obj: str, now: float):

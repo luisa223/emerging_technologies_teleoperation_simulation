@@ -36,7 +36,7 @@ class Implementation:
     watchdog: Callable
     templates: object = None            # step 4: module with the symbolic headers (None before step 4)
     geometry: object = None             # step 5: module with the geometric bodies
-    monitor: object = None              # step 6: module with check_effects + decide (None = no monitoring)
+    monitor: object = None              # step 6: module with MONITORED + RECOVERY (None = no monitoring)
 
 
 def _module(pkg: str, name: str):

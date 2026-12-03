@@ -204,7 +204,7 @@ function onEvent(m) {
   if (d.type === 'collision') { li.textContent = `${t}s  collision (${d.speed.toFixed(2)} m/s)`; banner('Collision!', 'var(--bad)'); }
   else if (d.type === 'task') li.textContent = `${t}s  ${d.state}: ${d.text}`;
   else if (d.type === 'photo') { li.className = d.ok ? 'task' : 'collision'; li.textContent = `${t}s  photo of ${d.obj}: ${d.ok ? 'ok' : d.reason}`; }
-  else if (d.type === 'surprise') { li.textContent = `${t}s  ${d.text}`; banner('Bump!', 'var(--warn)'); }
+  else if (d.type === 'surprise') { li.textContent = `${t}s  ${d.text}`; banner(/push/.test(d.text) ? 'Pushed!' : 'Bump!', 'var(--warn)'); }
   else li.textContent = `${t}s  ${JSON.stringify(d)}`;
   $('events').prepend(li);
 }

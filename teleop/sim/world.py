@@ -247,7 +247,7 @@ SURPRISES = {
     "moved": "a crew member moved cargo bag CTB-2 (it is now near bay1) - Int-Ball's world model still has the old position",
     "blocked": "a cargo bag (CTB-4) is strapped to the floor of the aisle between bay2 and bay3 - Int-Ball knows it; there is room above it",
     "bump": "a crew member bumps into Int-Ball during its first photo",
-    "push": "a crew member pushes Int-Ball aside when it arrives after the last flight of a task",
+    "push": "a crew member pushes Int-Ball aside after the last flight of a task",
 }
 
 

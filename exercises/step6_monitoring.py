@@ -23,9 +23,12 @@ TODO (step 6):
        --surprise push,   go to bay3      (a crew member pushes Int-Ball aside)
      Int-Ball says "done" both times. Is it? (Photo, 3D view.)
      Which facts must be checked to catch each? Add them and test again.
+     Hint: which effect of which action is wrong? Compare what Int-Ball
+     believes (Task panel) with the photo or the 3D view.
      Could Int-Ball just check everything? Try adding "connected".
-  b) Recovery is a trade-off. For each RECOVERY below, first predict, then
-     test with --surprise bump (blurred photo) and --surprise moved:
+  b) Recovery is a trade-off. Keep the facts you found in a) in MONITORED.
+     For each RECOVERY below, first predict, then send inspect CTB-2 with
+     --surprise bump (blurred photo) and with --surprise moved:
        ["ask"]
        ["retry", "ask"]
        ["retry", "replan", "ask"]
@@ -37,6 +40,6 @@ TODO (step 6):
      Int-Ball looks for the bag near bay1, updates its world model, photo green.
 """
 
-MONITORED = set()          # e.g. {"at", "photographed"}
+MONITORED = set()          # e.g. {"at"}
 
-RECOVERY = ["ask"]         # e.g. ["retry", "ask"]
+RECOVERY = []         # e.g. ["retry", "ask"]

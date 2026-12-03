@@ -126,7 +126,8 @@ The command goes up the link (`cmd/task`). Everything else happens **on board**:
    in step 4 a basic one is used (straight line only, no detours).
 3. The executive (`teleop/reasoning/executive.py`) runs the operations of each
    action (`fly_to`, `hold`, `photo`, `latch`, `unlatch`) and, from step 6 on,
-   checks with **your monitoring** whether the expected effects really happened.
+   checks whether the expected effects really happened: which facts it checks
+   (`MONITORED`) and how it reacts (`RECOVERY`) are your settings in step 6.
 
 What Int-Ball knows - locations, connections, objects and where they can be
 seen from - is in `teleop/reasoning/knowledge.py` (its world model).
@@ -147,8 +148,8 @@ key to take over manually.
 | Name | What happens | Shows |
 |---|---|---|
 | `blocked` | a cargo bag is strapped to the floor of the aisle between bay2 and bay3; Int-Ball knows it | hybrid planning: without the check Int-Ball flies into the bag; with it, `fly(bay2, bay3)` is impossible; with a detour, Int-Ball flies over it |
-| `push` | a crew member pushes Int-Ball aside after its first flight | monitoring: `(at ...)` is wrong - retry or replan |
-| `bump` | a crew member bumps Int-Ball during its first photo | monitoring: retry |
+| `push` | a crew member pushes Int-Ball aside after the last flight of a task | monitoring of `at`: retry or replan |
+| `bump` | a crew member bumps Int-Ball during its first photo | monitoring of `photographed`: retry |
 | `moved` | the crew moved CTB-2 (now near bay1); Int-Ball's world model still has the old position | monitoring: the belief is wrong - ask the operator, who answers `CTB-2 is at bay1` |
 
 **Telling Int-Ball something (step 6):** `CTB-2 is at bay1` is not a goal but
