@@ -84,6 +84,21 @@ def _box(name, kind, lo, hi):
 
 
 @dataclass
+class Drift:
+    """An obstacle that starts moving when the robot passes x = trigger_x
+    (surprise "obstacle"): it moves with `vel` until it has covered `travel` m."""
+    box: Box
+    trigger_x: float
+    vel: np.ndarray
+    travel: float
+    t_start: float | None = None
+    moved: float = 0.0
+
+    def __post_init__(self):
+        self.start_json = self.box.to_json()     # where the operator station thinks it is
+
+
+@dataclass
 class World:
     # Aisle interior (m). Real Kibo PM: ~11 m long, aisle roughly 2 m x 2 m.
     lo: np.ndarray = field(default_factory=lambda: np.array([0.0, -1.05, -1.05]))
@@ -95,6 +110,28 @@ class World:
     restitution: float = 0.3
     sdf: DistanceField | None = None          # real module geometry (if available)
     mesh_url: str | None = None               # GLB for the browser
+    drifts: list[Drift] = field(default_factory=list)   # obstacles that move (surprise "obstacle")
+
+    def step_drifts(self, now: float, dt: float, robot_pos: np.ndarray) -> list[Drift]:
+        """Move the drifting obstacles. Returns those that started moving just now."""
+        started = []
+        for d in self.drifts:
+            if d.t_start is None:
+                if robot_pos[0] < d.trigger_x:
+                    continue
+                d.t_start = now
+                started.append(d)
+            if d.moved >= d.travel:
+                continue
+            step = d.vel * dt
+            d.moved += float(np.linalg.norm(step))
+            d.box.lo = d.box.lo + step
+            d.box.hi = d.box.hi + step
+        return started
+
+    def moving_boxes(self) -> list[dict]:
+        """Current position of the obstacles that have moved (for the camera renderer)."""
+        return [d.box.to_json() for d in self.drifts if d.t_start is not None]
 
     # ------------------------------------------------------------------ geometry
     def collide(self, pos: np.ndarray, vel: np.ndarray, radius: float):
@@ -186,7 +223,9 @@ class World:
         return {
             "min": self.lo.tolist(),
             "max": self.hi.tolist(),
-            "obstacles": [b.to_json() for b in self.obstacles],
+            # drifting obstacles at their start position: the operator station only knows that one
+            "obstacles": [next((d.start_json for d in self.drifts if d.box is b), None) or b.to_json()
+                          for b in self.obstacles],
             "start": {"pos": self.start_pos.tolist(), "yaw": self.start_yaw},
             "mesh": self.mesh_url,
         }
@@ -242,8 +281,10 @@ def make_kibo_boxes() -> World:
     return w
 
 
-# ---------------------------------------------------------------- surprises (steps 5-6)
+# ---------------------------------------------------------------- surprises (steps 5-7)
 SURPRISES = {
+    "obstacle": "a cargo bag (CTB-5) comes loose when Int-Ball passes CTB-1 and floats into the aisle - "
+                "the 3D view still shows it strapped to the rack",
     "moved": "a crew member moved cargo bag CTB-2 (it is now near bay1) - Int-Ball's world model still has the old position",
     "blocked": "a cargo bag (CTB-4) is strapped to the floor of the aisle between bay2 and bay3 - Int-Ball knows it; there is room above it",
     "bump": "a crew member bumps into Int-Ball during its first photo",
@@ -259,6 +300,10 @@ def add_known_surprises(w: World, surprises) -> None:
 
 def add_unknown_surprises(w: World, surprises) -> None:
     """Changes the robot does NOT know about (applied to the true world only)."""
+    if "obstacle" in surprises:
+        bag = _box("CTB-5", "bag", [5.9, 0.6, -0.2], [6.35, 1.0, 0.15])
+        w.obstacles.append(bag)
+        w.drifts.append(Drift(bag, trigger_x=3.8, vel=np.array([0.0, -0.1, 0.0]), travel=0.75))
     if "moved" in surprises:
         for b in w.obstacles:
             if b.name == "CTB-2":

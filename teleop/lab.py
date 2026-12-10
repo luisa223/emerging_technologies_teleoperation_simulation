@@ -12,6 +12,9 @@ One tick (10 ms of simulation time):
 
 From step 4 on, the robot also carries an on-board executive (teleop/reasoning):
 the operator station sends high-level commands (cmd/task) instead of flying.
+
+Step 7 flies with the keyboard again; the operator station runs the student's
+predict() and shows its result as a ghost in the 3D view (teleop/prediction.py).
 """
 from __future__ import annotations
 
@@ -25,10 +28,12 @@ from pathlib import Path
 
 import numpy as np
 
+from teleop.mathutil import quat_from_euler
 from teleop.channel import ChannelConfig
 from teleop.linkstats import LinkMonitor
 from teleop.messages import Message
 from teleop.operator import OperatorSide
+from teleop.prediction import Pose
 from teleop.robot import RobotSide
 from teleop.reasoning.executive import Executive
 from teleop.reasoning.knowledge import WorldModel
@@ -108,6 +113,8 @@ class Lab:
         self.render_fn = None                   # headless renderer: f(request) -> (rgba, w, h)
         self._render_id = 0
         self._next_ui = {"truth": 0.0, "stats": 0.0, "op": 0.0}
+        self.ghost: Pose | None = None           # step 7: newest prediction
+        self._next_ghost = 0.0
         self._new_channels()
         if course:
             self.run.state = "armed"
@@ -183,6 +190,8 @@ class Lab:
             self.robot.on_message(m, now)
 
         self.robot.step(now, dt)
+        for d in self.world.step_drifts(now, dt, self.robot.ff.pos):
+            self.log(f"  SURPRISE: {d.box.name} came loose and floats into the aisle")
 
         for m in self.robot.sensor_messages(now):
             self._send(self.downlink, self.down_mon, m, "downlink.send")
@@ -198,6 +207,8 @@ class Lab:
 
         for m in self.op.commands(now):
             self._send(self.uplink, self.up_mon, m, "uplink.send")
+
+        self._update_ghost()
 
         self._update_outage()
         self._update_run(dt)
@@ -222,7 +233,8 @@ class Lab:
         if self.render_pending and self.now - self.render_pending["stamp"] < 2.0:
             return  # renderer still busy -> skip this frame
         self._render_id += 1
-        req = {"id": self._render_id, "stamp": self.now, **self.robot.camera_request()}
+        req = {"id": self._render_id, "stamp": self.now, **self.robot.camera_request(),
+               "boxes": self.world.moving_boxes()}
         self.render_pending = req
         self.pending_renders[req["id"]] = req
         if self.render_fn is not None:
@@ -248,6 +260,45 @@ class Lab:
             photo = self.robot.pub.make("task/photo", msg.payload, req["stamp"], format="jpeg", w=w, h=h,
                                         obj=pr["obj"], ok=pr["ok"], reason=pr["reason"])
             self._send(self.downlink, self.down_mon, photo, "downlink.send")
+
+    # ------------------------------------------------------------------ step 7: predictive display
+    GHOST_RATE_HZ = 20
+
+    def _update_ghost(self):
+        """Operator side: newest pose from the downlink + the commands sent since
+        (minus the uplink delay) -> the student's predict() -> ghost in the 3D view."""
+        if self.impl.predict is None or self.now + 1e-9 < self._next_ghost:
+            return
+        self._next_ghost = max(self._next_ghost + 1.0 / self.GHOST_RATE_HZ, self.now)
+        m = self.op.latest.get("nav/pose")
+        if m is None:
+            return
+        now = self.now
+        # The station knows when the pose was measured (stamp), but not the delay of
+        # each command on the way up: use the uplink latency measured by the link monitor.
+        d_up = self.up_mon.mean_latency("cmd/velocity", now) or 0.0
+        start = m.stamp - d_up                   # commands sent after this had not arrived yet
+        commands = self.op.history.since(start, now)
+        rtt = now - start
+        pose = Pose.from_nav(m.payload)
+        try:
+            g = self.impl.predict(pose, commands, rtt)
+            if g is None or not all(hasattr(g, k) for k in ("x", "y", "z", "yaw")):
+                raise TypeError(f"predict must return a Pose (e.g. ghost = pose.copy()), got {type(g).__name__}")
+            p = [float(g.x), float(g.y), float(g.z)]
+            yaw, pitch = float(g.yaw), float(getattr(g, "pitch", pose.pitch))
+            r = max(0.0, float(getattr(g, "uncertainty", 0.0) or 0.0))
+            if not all(np.isfinite(p + [yaw, pitch, r])):
+                raise ValueError("predict returned NaN or inf")
+            self.errors.pop("predict", None)
+        except Exception as e:
+            self._error("predict", e)
+            return
+        self.ghost = g
+        q = quat_from_euler(0.0, pitch, yaw)
+        self.ui_out.append(("json", {"type": "ghost", "t": now, "p": [round(v, 4) for v in p],
+                                     "q": [round(float(v), 5) for v in q], "r": round(min(r, 5.0), 3),
+                                     "horizon": round(rtt, 3)}))
 
     # ------------------------------------------------------------------ UI
     def _to_ui(self, m: Message):
@@ -280,6 +331,7 @@ class Lab:
     def info(self) -> dict:
         return {"type": "init", "session": self.session, "world": self.world.to_json(),
                 "show_truth": self.show_truth, "step": self.impl.step,
+                "predict": self.impl.predict is not None,
                 "knowledge": self.model.to_json() if self.model is not None else None}
 
     # ------------------------------------------------------------------ task runs (steps 4-6)

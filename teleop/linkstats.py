@@ -29,6 +29,12 @@ class LinkMonitor:
         r = self._seq_range.get(topic)
         return max(0, r[1] - r[0] + 1 - self._received[topic]) if r else 0
 
+    def mean_latency(self, topic: str, now: float) -> float | None:
+        """Mean latency (s) of a topic over the window, None if nothing arrived."""
+        self._trim(now)
+        rx = self._rx.get(topic)
+        return sum(r[2] for r in rx) / len(rx) if rx else None
+
     def _trim(self, now):
         for q in list(self._rx.values()) + list(self._tx.values()):
             while q and q[0][0] < now - self.window:

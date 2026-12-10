@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from teleop.commands import MOTION_KEYS, VelocityCommand
 from teleop.messages import Message, Publisher
+from teleop.prediction import CommandHistory
 
 COMMAND_RATE_HZ = 20
 
@@ -19,9 +20,11 @@ class OperatorSide:
         self.task_id = 0
         self.task_pending: dict | None = None    # cmd/task not yet confirmed by the robot
         self._next_task_send = 0.0
+        self.history = CommandHistory()          # sent velocity commands (step 7: predictive display)
 
     def reset(self, now: float):
         self.latest.clear()
+        self.history.clear()
         self._next_cmd = now
 
     @property
@@ -71,4 +74,5 @@ class OperatorSide:
             cmd = VelocityCommand()
             self.cmd_error = f"{type(e).__name__}: {e}"
         self.last_cmd = cmd
+        self.history.add(now, cmd)
         return out + [self.pub.make("cmd/velocity", cmd.to_json(), now)]

@@ -206,9 +206,11 @@ def serve(lab: Lab, host: str, port: int):
                                              if impl.sources[5] == "builtin" else src_name(impl.sources[5])))
         print(f"  monitoring (6):       " + ("none - Int-Ball assumes every action works" if impl.monitor is None
                                              else src_name(impl.sources[6])))
-        for sname in sorted(lab.surprises):
-            from teleop.sim.world import SURPRISES
-            print(f"  SURPRISE: {SURPRISES[sname]}")
+    if impl.predict is not None:
+        print(f"  prediction (7): {src_name(impl.sources[7])} - the green ghost in the 3D view")
+    for sname in sorted(lab.surprises):
+        from teleop.sim.world import SURPRISES
+        print(f"  SURPRISE: {SURPRISES[sname]}")
     print(f"  camera: {cam.width}x{cam.height}, {cam.fps:g} fps, JPEG q{cam.quality}"
           + (", gray" if cam.grayscale else ""))
     if lab.course:
