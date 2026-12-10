@@ -196,8 +196,8 @@ in the lines marked `TODO`:
 | Sub-task | What you write | What you should see (`--delay 1000`) |
 |---|---|---|
 | a) | nothing - run it as it is | the ghost sits on Int-Ball, both lag ~2 s behind your keys |
-| b) | dead reckoning: `to_station()` turns the command into the station frame with `yaw`; move the ghost by velocity × `dt` and turn it by `cmd.wz * dt` | the ghost reacts at once - but stops at once when you release W, Int-Ball does not |
-| c) | a model of Int-Ball: change the ghost's velocity with `limit_change(..., MAX_ACCEL * dt)` and move with *that* velocity | the ghost no longer jumps when a new pose arrives; try `--delay 3000` and short taps |
+| b) | dead reckoning: `to_station()` turns the command into the station frame with `yaw`; move the ghost by `vx, vy, vz` × `dt` (for now `vx, vy, vz = wx, wy, wz`: the command, at once) and turn it by `cmd.wz * dt` | the ghost reacts at once - but stops at once when you release W, Int-Ball does not |
+| c) | a model of Int-Ball: replace the line `vx, vy, vz = wx, wy, wz` with `limit_change(vx, vy, vz, wx, wy, wz, MAX_ACCEL * dt)` | the ghost no longer jumps when a new pose arrives; try `--delay 3000` and short taps |
 | d) (bonus) | `ghost.uncertainty`: a sphere around the ghost, e.g. growing with `rtt` | try `--jitter 500` and `--surprise obstacle` |
 | e) | fly the course twice with `--course --delay 3000`: with and without the ghost (checkbox *ghost*) | compare time, collisions and waits in the terminal / `results/runs.csv` |
 

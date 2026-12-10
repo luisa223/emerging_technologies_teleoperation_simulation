@@ -21,8 +21,8 @@ TODO (the loop over the commands is already there, fill in the TODO lines):
      Test: ghost on Int-Ball, both move ~2 s after you press W.
   b) Dead reckoning: to_station() and the four "TODO b)" lines in predict().
      Test: the ghost moves at once. Release W: does Int-Ball stop where the ghost did?
-  c) Int-Ball's model: it cannot jump to a new velocity. Change the ghost's
-     velocity (vx, vy, vz) with limit_change(), then move with it instead.
+  c) Int-Ball's model: it cannot jump to a new velocity. Replace the line
+     "vx, vy, vz = wx, wy, wz" in predict() with a call of limit_change().
      Test: --delay 3000, short taps on W. Does the ghost still jump?
   d) Bonus: set ghost.uncertainty, e.g. growing with rtt.
      Test: --jitter 500, then --surprise obstacle: what does the ghost NOT know?
@@ -38,29 +38,36 @@ DT_MAX = 0.05       # s, largest integration step (c)
 
 def to_station(cmd, yaw):
     """b) The command's velocity (body frame) in the station frame."""
-    # TODO b): turn (cmd.vx, cmd.vy) by yaw:
-    #   x = cmd.vx * cos(yaw) - cmd.vy * sin(yaw)
-    #   y = cmd.vx * sin(yaw) + cmd.vy * cos(yaw)
+    # TODO b): turn the command by yaw - pseudocode:
+    #   x = forward * cos(yaw) - left * sin(yaw)
+    #   y = forward * sin(yaw) + left * cos(yaw)
+    # with forward = cmd.vx, left = cmd.vy (use math.cos, math.sin)
     x, y = 0.0, 0.0
     z = cmd.vz                  # up stays up (we ignore pitch)
     return x, y, z
 
 
-def limit_change(v, target, max_change):
-    """c) Move velocity v towards target by at most max_change (m/s). Ready to use."""
-    d = [t - a for a, t in zip(v, target)]
-    size = math.sqrt(sum(c * c for c in d))
+def limit_change(vx, vy, vz, wx, wy, wz, max_change):
+    """c) Change velocity (vx, vy, vz) towards (wx, wy, wz) by at most max_change (m/s). Ready to use."""
+    dx = wx - vx
+    dy = wy - vy
+    dz = wz - vz
+    size = math.sqrt(dx**2 + dy**2 + dz**2)
     if size > max_change:
-        d = [c * max_change / size for c in d]
-    return tuple(a + c for a, c in zip(v, d))
+        dx = dx * max_change / size
+        dy = dy * max_change / size
+        dz = dz * max_change / size
+    return vx + dx, vy + dy, vz + dz
 
 
-def limit_speed(v, max_speed):
-    """Scale velocity v down to at most max_speed. Ready to use."""
-    speed = math.sqrt(sum(c * c for c in v))
+def limit_speed(vx, vy, vz, max_speed):
+    """Scale velocity (vx, vy, vz) down to at most max_speed. Ready to use."""
+    speed = math.sqrt(vx**2 + vy**2 + vz**2)
     if speed > max_speed:
-        return tuple(c * max_speed / speed for c in v)
-    return v
+        vx = vx * max_speed / speed
+        vy = vy * max_speed / speed
+        vz = vz * max_speed / speed
+    return vx, vy, vz
 
 
 def predict(pose, commands, rtt):
@@ -75,13 +82,16 @@ def predict(pose, commands, rtt):
         dt = duration / n                          # length of one step (s)
         for _ in range(n):
             # the commanded velocity in the station frame
-            wx, wy, wz = limit_speed(to_station(cmd, ghost.yaw), MAX_SPEED)
+            wx, wy, wz = to_station(cmd, ghost.yaw)
+            wx, wy, wz = limit_speed(wx, wy, wz, MAX_SPEED)
 
-            # c) TODO: change (vx, vy, vz) towards (wx, wy, wz) by at most MAX_ACCEL * dt:
-            #    vx, vy, vz = limit_change(...)
-            #    then use vx, vy, vz instead of wx, wy, wz in the lines below
+            # the ghost's velocity in this step
+            # b) Int-Ball flies the commanded velocity at once:
+            vx, vy, vz = wx, wy, wz
+            # c) TODO: REPLACE the line above. Int-Ball's velocity changes towards the
+            #    command by at most MAX_ACCEL * dt per step - use limit_change(...)
 
-            # b) TODO: move the ghost for dt seconds, and turn it
+            # b) TODO: move the ghost with (vx, vy, vz) for dt seconds, and turn it with cmd.wz
             # ghost.x += ...
             # ghost.y += ...
             # ghost.z += ...
