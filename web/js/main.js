@@ -58,6 +58,7 @@ function handle(d) {
       break;
     case 'msg': onTelemetry(d); break;
     case 'truth': S.map?.setTruth(d.p, d.q); break;
+    case 'ghost': S.map?.setGhost(d.p, d.q, d.r); break;
     case 'stats': onStats(d); break;
     case 'op': onOperator(d); break;
   }
@@ -71,6 +72,10 @@ function onInit(d) {
   catch (e) { console.error(e); S.sensorError = String(e); }
   S.map = new MapView($('map'), d.world);
   S.map.showTruth = !!d.show_truth;
+  if (d.predict) {                                     // step 7: predictive display
+    $('tg-ghost-wrap').hidden = false;
+    $('map-sub').textContent = '· from nav/pose · green: your predict()';
+  }
   if (d.knowledge) initTask(d.knowledge);
 }
 
@@ -328,6 +333,7 @@ function onPhoto(hdr, bytes) {
 }
 
 $('tg-follow').onchange = (e) => { S.map.follow = e.target.checked; };
+$('tg-ghost').onchange = (e) => { S.map.showGhost = e.target.checked; };
 
 document.addEventListener('visibilitychange', () => send({ type: 'visible', visible: !document.hidden }));
 connect();

@@ -37,6 +37,9 @@ export class CameraSensor {
     this.camera.fov = THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(req.hfov) / 2) / aspect));
     this.camera.updateProjectionMatrix();
     setPose(this.body, req.p, req.q);
+    for (const b of req.boxes ?? []) {             // obstacles that moved (surprise "obstacle")
+      this.world.boxes[b.name]?.position.set(...b.max.map((v, k) => (v + b.min[k]) / 2));
+    }
     this.scene.updateMatrixWorld(true);
 
     this.renderer.setRenderTarget(this.target);

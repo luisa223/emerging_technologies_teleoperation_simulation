@@ -185,7 +185,8 @@ export function buildWorld(world, mode = 'inside') {
   } else {
     addBoxModule(root, world, inside, { x0, y0, z0, x1, y1, z1, L, W, H, side });
   }
-  // obstacles
+  // obstacles (by name, so that the camera can move a drifting one: surprise "obstacle")
+  const boxes = {};
   for (const o of world.obstacles) {
     const size = o.max.map((v, k) => v - o.min[k]);
     const c = o.max.map((v, k) => (v + o.min[k]) / 2);
@@ -195,6 +196,7 @@ export function buildWorld(world, mode = 'inside') {
     const box = new THREE.Mesh(new THREE.BoxGeometry(...size), mat);
     box.position.set(...c);
     root.add(box);
+    boxes[o.name] = box;
     if (o.kind === 'laptop') {
       const scr = new THREE.Mesh(new THREE.PlaneGeometry(size[0] * 0.85, size[2] * 0.8),
         new THREE.MeshBasicMaterial({ color: 0x2b6cb0 }));
@@ -219,7 +221,7 @@ export function buildWorld(world, mode = 'inside') {
     lights.add(d);
   }
 
-  return { root, lights };
+  return { root, lights, boxes };
 }
 
 // ---------------------------------------------------------------- Int-Ball model

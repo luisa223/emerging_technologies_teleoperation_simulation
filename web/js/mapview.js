@@ -1,6 +1,8 @@
 // 3D overview ("digital twin") at the operator station. The robot shown here is
 // placed from the nav/pose telemetry that came through the downlink - so it is as
 // old as that telemetry. The orange "truth" ghost is only available in simulation.
+// Step 7: the green ghost is the student's prediction (predict() in Python), with a
+// sphere for its uncertainty and a line from the delayed twin to it.
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { buildWorld, loadIntBall, setPose } from './world3d.js';
@@ -35,6 +37,29 @@ export class MapView {
       });
       this.truth.add(m);
     });
+    // step 7: predictive display
+    this.ghost = new THREE.Group();
+    this.ghost.visible = false;
+    this.showGhost = true;
+    this.hasGhost = false;
+    this.world.root.add(this.ghost);
+    loadIntBall().then((m) => {
+      m.scale.setScalar(1.6);
+      m.traverse((o) => {
+        if (o.isMesh) o.material = new THREE.MeshBasicMaterial({ color: 0x3fcf8e, transparent: true, opacity: 0.45, depthWrite: false });
+      });
+      this.ghost.add(m);
+    });
+    this.ghost.add(new THREE.ArrowHelper(new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 0, 0), 0.45, 0x3fcf8e, 0.1, 0.06));
+    this.unsure = new THREE.Mesh(new THREE.SphereGeometry(1, 24, 16),
+      new THREE.MeshBasicMaterial({ color: 0x3fcf8e, transparent: true, opacity: 0.12, depthWrite: false }));
+    this.unsure.visible = false;
+    this.world.root.add(this.unsure);
+    this.link = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]),
+      new THREE.LineDashedMaterial({ color: 0x3fcf8e, dashSize: 0.04, gapSize: 0.03 }));
+    this.link.visible = false;
+    this.world.root.add(this.link);
+
     // camera direction indicator on the twin
     const arrow = new THREE.ArrowHelper(new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 0, 0), 0.45, 0x4cc2ff, 0.1, 0.06);
     this.twin.add(arrow);
@@ -79,6 +104,20 @@ export class MapView {
 
   setTruth(p, q) { setPose(this.truth, p, q); }
 
+  setGhost(p, q, r) {
+    setPose(this.ghost, p, q);
+    this.hasGhost = true;
+    this.unsure.position.set(...p);
+    this.unsure.scale.setScalar(Math.max(r, 1e-3));
+    this.unsureR = r;
+    const pos = this.link.geometry.attributes.position;
+    pos.setXYZ(0, this.twin.position.x, this.twin.position.y, this.twin.position.z);
+    pos.setXYZ(1, ...p);
+    pos.needsUpdate = true;
+    this.link.geometry.computeBoundingSphere();
+    this.link.computeLineDistances();
+  }
+
   // Named locations of the robot's world model (steps 4-6): small markers with labels.
   setLocations(locs) {
     for (const [name, p] of Object.entries(locs)) {
@@ -99,9 +138,13 @@ export class MapView {
 
   render() {
     this.truth.visible = this.showTruth;
+    const ghostOn = this.hasGhost && this.showGhost;
+    this.ghost.visible = ghostOn;
+    this.link.visible = ghostOn && this.hasPose;
+    this.unsure.visible = ghostOn && this.unsureR > 0;
     if (this.follow && this.hasPose) {
       const wp = new THREE.Vector3();
-      this.twin.getWorldPosition(wp);
+      (ghostOn ? this.ghost : this.twin).getWorldPosition(wp);     // step 7: you fly the ghost
       const delta = wp.clone().sub(this.controls.target).multiplyScalar(0.08);
       this.controls.target.add(delta);
       this.camera.position.add(delta);
