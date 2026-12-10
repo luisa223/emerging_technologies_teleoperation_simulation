@@ -53,45 +53,42 @@ class Fly(ActionTemplate):
 
 
 class Undock(ActionTemplate):
-    """undock(): leave the docking station."""
     name = "undock"
     parameters = []
 
     def preconditions(self):
-        return {}            # TODO a)
+        return {"(docked)"}
 
     def add_effects(self):
-        return {}            # TODO a)
+        return {"(undocked)"}
 
     def delete_effects(self):
-        return {}            # TODO a)
+        return {"(docked)"}
 
 
 class Dock(ActionTemplate):
-    """dock(): fly into the docking station and latch."""
     name = "dock"
     parameters = []
 
     def preconditions(self):
-        return {}        # TODO b)
+        return {"(at dock)", "(undocked)"}
 
     def add_effects(self):
-        return {}        # TODO b)
+        return {"(docked)"}
 
     def delete_effects(self):
-        return {}        # TODO b)
+        return {"(undocked)"}
 
 
 class Inspect(ActionTemplate):
-    """inspect(obj, loc): take a photo of obj from location loc."""
     name = "inspect"
     parameters = [("obj", "object"), ("loc", "location")]
 
     def preconditions(self, obj, loc):
-        return {}        # TODO c)
+        return {f"(at {loc})", f"(visible-from {obj} {loc})", "(undocked)"}
 
     def add_effects(self, obj, loc):
-        return {}        # TODO c)
+        return {f"(photographed {obj})"}
 
     def delete_effects(self, obj, loc):
-        return {}        # TODO c)  (does inspecting make anything false?)
+        return set()

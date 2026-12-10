@@ -8,6 +8,7 @@
     python3 run.py --step 4          high-level commands: YOUR action templates (exercises/step4_*.py)
     python3 run.py --step 5          + YOUR geometric bodies (exercises/step5_*.py)
     python3 run.py --step 6          + YOUR execution monitoring (exercises/step6_*.py)
+    python3 run.py --step 7          predictive display: YOUR predict() draws a ghost (exercises/step7_*.py)
 
 The browser page is the operator station. Everything about the experiment
 (link, camera, timed task) is set here on the command line. To change a
@@ -20,6 +21,8 @@ Examples:
     python3 run.py --step 3 --solution 2 --delay 300
     python3 run.py --step 2 --solution 1,2b       reference up to task 2b (delay + jitter)
     python3 run.py --step 6 --surprise moved --delay 3000
+    python3 run.py --step 7 --delay 1000 --truth
+    python3 run.py --step 7 --delay 3000 --surprise obstacle
 """
 import argparse
 import sys
@@ -61,9 +64,9 @@ def main():
     from teleop.sim.world import SURPRISES
 
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--step", type=int, default=0, choices=range(7), metavar="N", help="exercise step 0..6 (default 0)")
+    ap.add_argument("--step", type=int, default=0, choices=range(8), metavar="N", help="exercise step 0..7 (default 0)")
     ap.add_argument("--solution", default="", metavar="N[,N]",
-                    help="use the reference solution instead of your code, e.g. 1,2 or 4,5; "
+                    help="use the reference solution instead of your code, e.g. 1,2 or 4,5 or 7; "
                          "a letter stops after that sub-task, e.g. 2b = delay + jitter")
     ap.add_argument("--all-solutions", action="store_true", help=argparse.SUPPRESS)
 
@@ -87,7 +90,7 @@ def main():
     g.add_argument("--truth", action="store_true",
                    help="show the simulator's ground truth in the 3D view (not available in reality)")
     g.add_argument("--surprise", action="append", default=[], choices=sorted(SURPRISES),
-                   help="steps 4-6: something the plan does not expect (repeatable): " +
+                   help="something unexpected (repeatable; obstacle: any step, the others: steps 4-6): " +
                         "; ".join(f"{k} = {v}" for k, v in SURPRISES.items()))
 
     g = ap.add_argument_group("server")
@@ -100,8 +103,9 @@ def main():
     except ValueError as e:
         ap.error(str(e))
     impl = student.load(a.step, sol, a.all_solutions)
-    if a.surprise and a.step < 4:
-        ap.error("--surprise needs --step 4 or higher")
+    for sname in a.surprise:
+        if sname != "obstacle" and not 4 <= a.step <= 6:
+            ap.error(f"--surprise {sname} needs --step 4, 5 or 6 (only 'obstacle' works in every step)")
     lab = Lab(impl, results_dir=ROOT / "results", course=a.course or a.step == 3,
               outages=a.outage, show_truth=a.truth, log=lambda *x: print(*x, flush=True),
               surprises=a.surprise)

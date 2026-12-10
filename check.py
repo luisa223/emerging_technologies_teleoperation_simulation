@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Self-check for the exercises.   python3 check.py 1   |   python3 check.py 2
+"""Self-check for the exercises.   python3 check.py 1   |   python3 check.py 2   |   python3 check.py 7
 
 (Steps 4-6 have no automatic checks: test them in the simulation.)
 
@@ -115,12 +115,107 @@ def step2():
     check("watchdog: old command -> stop", wd(cmd, 2.0).is_zero(), "return VelocityCommand() if age_s is too large")
 
 
+# ---------------------------------------------------------------- step 7
+def step7():
+    from teleop.prediction import Pose
+    m = importlib.import_module(module_name(7))
+    f = m.predict
+    print("Step 7: predictive display")
+
+    def run(pose, commands):
+        rtt = sum(d for d, _ in commands)
+        try:
+            return f(pose.copy(), [(d, VelocityCommand(**vars(c))) for d, c in commands], rtt)
+        except Exception as e:
+            print(f"  ✘ predict raised {type(e).__name__}: {e}")
+            return None
+
+    def ok(g):
+        return g is not None and all(hasattr(g, k) for k in ("x", "y", "z", "yaw"))
+
+    p0 = Pose(1.0, 0.0, 0.0, yaw=0.0)
+    g = run(p0, [])
+    check("a) returns a Pose", ok(g), "return ghost (a copy of pose: ghost = pose.copy())")
+    if not ok(g):
+        return
+    check("a) no commands -> ghost on the pose", close(g.x, 1.0) and close(g.y, 0.0) and close(g.yaw, 0.0),
+          "without commands the ghost stays where Int-Ball is")
+    g = run(p0, [(2.0, VelocityCommand())])
+    check("standing still, no key pressed -> stays", ok(g) and abs(g.x - 1.0) < 1e-3 and abs(g.y) < 1e-3,
+          "a zero command must not move the ghost")
+
+    # moving at the commanded speed already: dead reckoning and model agree
+    p = Pose(1.0, 0.0, 0.0, yaw=0.0, vx=0.2)
+    g = run(p, [(1.0, VelocityCommand(vx=0.2))])
+    check("b) forward at 0.2 m/s for 1 s -> 0.2 m further", ok(g) and abs(g.x - 1.2) < 0.01 and abs(g.y) < 0.01,
+          "move the ghost by velocity * duration")
+    p = Pose(1.0, 0.0, 0.0, yaw=math.pi / 2, vy=0.2)
+    g = run(p, [(1.0, VelocityCommand(vx=0.2))])
+    check("b) turned left by 90°, forward -> moves along +y", ok(g) and abs(g.y - 0.2) < 0.01 and abs(g.x - 1.0) < 0.01,
+          "cmd.vx is in Int-Ball's body frame: vx_station = cmd.vx*cos(yaw) - cmd.vy*sin(yaw), "
+          "vy_station = cmd.vx*sin(yaw) + cmd.vy*cos(yaw)")
+    p = Pose(1.0, 0.0, 0.0, yaw=0.0, vy=0.1)
+    g = run(p, [(1.0, VelocityCommand(vy=0.1))])
+    check("b) a = left -> moves along +y", ok(g) and abs(g.y - 0.1) < 0.01 and abs(g.x - 1.0) < 0.01,
+          "cmd.vy (left) also has to be turned into the station frame")
+    g = run(p0, [(1.0, VelocityCommand(wz=0.5))])
+    check("b) turning left at 0.5 rad/s for 1 s -> yaw + 0.5", ok(g) and abs(g.yaw - 0.5) < 0.02,
+          "yaw = yaw + cmd.wz * duration")
+
+    g = run(p0, [(1.0, VelocityCommand(vx=0.25))])
+    check("c) from standstill, W for 1 s -> only ~6 cm (Int-Ball has to speed up)",
+          ok(g) and 0.04 < g.x - 1.0 < 0.08,
+          f"ghost moved {100 * (g.x - 1.0):.0f} cm - change the ghost's velocity by at most MAX_ACCEL * dt per step"
+          if ok(g) else "")
+    p = Pose(1.0, 0.0, 0.0, yaw=0.0, vx=0.25)
+    g = run(p, [(3.0, VelocityCommand())])
+    check("c) flying at 0.25 m/s, key released -> brakes over ~26 cm",
+          ok(g) and 0.22 < g.x - 1.0 < 0.30,
+          f"ghost moved {100 * (g.x - 1.0):.0f} cm - start with the measured velocity pose.vx/vy/vz, "
+          "brake with MAX_ACCEL" if ok(g) else "")
+
+    g1 = run(p0, [(1.0, VelocityCommand(vx=0.2))])
+    g3 = run(p0, [(3.0, VelocityCommand(vx=0.2))])
+    check("d) uncertainty > 0, larger for a longer horizon",
+          ok(g1) and ok(g3) and getattr(g1, "uncertainty", 0) > 0 and getattr(g3, "uncertainty", 0) > getattr(g1, "uncertainty", 0),
+          "set ghost.uncertainty, e.g. growing with rtt", bonus=True)
+
+    err = ghost_error(f, delay_ms=1000)
+    check(f"in the simulation, 1 s delay: ghost {100 * err:.1f} cm from the real Int-Ball on average",
+          err < 0.03, "below 3 cm needs the model of c)", bonus=True)
+
+
+def ghost_error(predict, delay_ms, seconds=25.0):
+    """Fly a fixed key sequence in the headless lab and compare each ghost with
+    where Int-Ball really is when the newest command arrives (one uplink delay later)."""
+    from teleop import student
+    from teleop.lab import Lab
+    impl = student.load(7, {7: ""})
+    impl.predict = predict
+    lab = Lab(impl, results_dir=None)
+    lab.set_channel({"delay_ms": delay_ms})
+    lab.robot.camera.update({"width": 64, "height": 48, "fps": 1})
+    lab.render_fn = lambda req: (bytes(64 * 48 * 4), 64, 48)
+    script = [(1, 6, {"w"}), (8, 8.5, {"w"}), (10, 10.4, {"w"}), (12, 14, {"q"}), (15, 19, {"w", "a"}), (21, 21.3, {"d"})]
+    truth, ghosts = [], []
+    while lab.now < seconds:
+        lab.op.keys = set().union(*[k for a, b, k in script if a <= lab.now < b])
+        g0 = lab.ghost
+        lab.tick(0.01)
+        truth.append(lab.robot.ff.pos.copy())
+        if lab.ghost is not None and lab.ghost is not g0:
+            ghosts.append((len(truth) - 1, (lab.ghost.x, lab.ghost.y, lab.ghost.z)))
+    lag = round(delay_ms / 10)                       # uplink delay in ticks
+    errs = [math.dist(truth[i + lag], g) for i, g in ghosts if i + lag < len(truth)]
+    return sum(errs) / len(errs) if errs else float("inf")
+
+
 if __name__ == "__main__":
     steps = [a for a in sys.argv[1:] if a.isdigit()]
     if not steps:
         sys.exit(__doc__)
     for s in steps:
-        {"1": step1, "2": step2}.get(
+        {"1": step1, "2": step2, "7": step7}.get(
             s, lambda: print(f"no automatic checks for step {s} - test it in the simulation"))()
     if not results:
         sys.exit(0)

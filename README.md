@@ -5,7 +5,8 @@ You fly JAXA's free-flying camera robot **Int-Ball2** through the Japanese
 module *Kibo* of the ISS - first directly, then over a link with delay, jitter
 and packet loss (session 1, steps 0-3). Then Int-Ball learns to reason: you give
 high-level commands like `inspect CTB-2, dock` and it plans and acts on its own
-(session 2, steps 4-6).
+(session 2, steps 4-6). Finally you fly by keyboard again, helped by a
+**predictive display** that shows where Int-Ball will be (session 3, step 7).
 
 ![How the browser and the Python code work together](docs/architecture.svg)
 
@@ -43,6 +44,7 @@ errors from your code show up there.
 | 4 Action templates: symbols | `python3 run.py --step 4` | `exercises/step4_action_templates.py` | test commands in the file |
 | 5 Action templates: geometry of fly | `python3 run.py --step 5 --surprise blocked` | `exercises/step5_geometry.py` | test commands in the file |
 | 6 Execution monitoring | `python3 run.py --step 6 --surprise moved` | `exercises/step6_monitoring.py` | test commands in the file |
+| 7 Predictive display | `python3 run.py --step 7 --delay 1000` | `exercises/step7_prediction.py` | `python3 check.py 7` |
 
 Stuck on a step? `python3 run.py --step 3 --solution 2` uses the reference
 channel so you can continue. Steps 4-6 always use the reference keyboard
@@ -162,6 +164,60 @@ send `inspect end-wall` - the same place as the step 3 task. The time from
 sending the command until the operator sees "done" is saved to
 `results/runs.csv` and shown in orange on <http://localhost:8080/results>.
 
+## Step 7: predictive display
+
+Back to the keyboard and the delay of session 1 - but now the operator station
+helps you. With delay, the 3D view shows Int-Ball as it *was*. Your
+`predict(pose, commands, rtt)` adds a green **ghost**: Int-Ball after all the
+commands you have already sent. You fly the ghost; the real Int-Ball follows
+one round trip later.
+
+**The idea.** With 1 s delay each way, the newest pose was measured 1 s ago,
+and everything you sent in the last 2 s had not been executed yet at that time.
+The operator station knows these commands - the robot has not even received
+them. Ghost = pose + the effect of these commands.
+
+The operator station calls `predict` 20 times per second with
+
+- `pose`: the newest `nav/pose` from the downlink, as a `Pose` (`x, y, z, yaw`
+  and the velocity `vx, vy, vz` in the station frame: x towards the airlock,
+  y left, z up; `teleop/prediction.py`),
+- `commands`: the velocity commands Int-Ball had *not yet executed* when it
+  measured that pose, as `(duration, cmd)` pairs, oldest first. `cmd` is in
+  Int-Ball's *body* frame, as in step 1,
+- `rtt`: the sum of the durations - how far ahead the ghost looks
+  (about one round trip).
+
+**What is already in `exercises/step7_prediction.py`:** the loop over the
+commands, cut into small steps of at most `DT_MAX`; the ghost's own velocity
+`vx, vy, vz`; and two helpers, `limit_change()` and `limit_speed()`. You fill
+in the lines marked `TODO`:
+
+| Sub-task | What you write | What you should see (`--delay 1000`) |
+|---|---|---|
+| a) | nothing - run it as it is | the ghost sits on Int-Ball, both lag ~2 s behind your keys |
+| b) | dead reckoning: `to_station()` turns the command into the station frame with `yaw`; move the ghost by velocity × `dt` and turn it by `cmd.wz * dt` | the ghost reacts at once - but stops at once when you release W, Int-Ball does not |
+| c) | a model of Int-Ball: change the ghost's velocity with `limit_change(..., MAX_ACCEL * dt)` and move with *that* velocity | the ghost no longer jumps when a new pose arrives; try `--delay 3000` and short taps |
+| d) (bonus) | `ghost.uncertainty`: a sphere around the ghost, e.g. growing with `rtt` | try `--jitter 500` and `--surprise obstacle` |
+| e) | fly the course twice with `--course --delay 3000`: with and without the ghost (checkbox *ghost*) | compare time, collisions and waits in the terminal / `results/runs.csv` |
+
+Why c)? Int-Ball's fans are weak: 0.40 N on 3.3 kg gives at most
+`MAX_ACCEL` = 0.12 m/s². From standstill it needs about 2 s to reach full
+speed (0.25 m/s), and from full speed it brakes over about 26 cm. Dead
+reckoning (b) ignores this.
+
+Add `--truth` to see in orange where Int-Ball really is right now. The *ghost*
+checkbox in the 3D view hides the ghost; with the ghost on, *follow* follows
+the ghost. `python3 check.py 7` tests each sub-task and, as a bonus, flies a
+fixed key sequence in the simulation and measures how far your ghost is from
+the real Int-Ball (b: ~10 cm at 1 s delay, c: ~2 cm).
+
+**`--surprise obstacle`** (works in every step): when Int-Ball passes CTB-1, a
+cargo bag (CTB-5) comes loose and floats into the aisle. The camera and the
+range sensors show it - after the delay. The 3D view still shows it strapped
+to the rack, and the ghost flies right through it: the prediction models the
+*robot*, not the *world*.
+
 ## The operator station
 
 The browser page is the system you work on: it shows only what an operator of
@@ -171,7 +227,7 @@ the real Int-Ball would see - everything that came down the (simulated) link.
 |---|---|
 | **Main camera** | JPEG frames from Int-Ball's front camera after the downlink. Top right: resolution, size per frame, frame rate as received. *image age*: how old the picture is (now − time it was taken). *NO SIGNAL*: no frame for 1.5 s. |
 | **Telemetry** (below the camera) | From `nav/pose`, `status` and `range`: position, speed, attitude, battery, collisions, *cmd age* (how long ago the robot received its last command). The numbers are averaged and refreshed 4× per second. Bars: distance to the nearest surface in six directions - red below 0.15 m. |
-| **3D view** | A model of Int-Ball placed at the last *received* pose inside Kibo, with its trail. *follow* keeps the view behind the robot. |
+| **3D view** | A model of Int-Ball placed at the last *received* pose inside Kibo, with its trail. *follow* keeps the view behind the robot. Step 7: the green ghost from your `predict()`. |
 | **Link monitor** | Per topic, measured over the last 2 s: messages per second, data rate, latency (receive time − send time) and loss. ↓ downlink (robot → you), ↑ uplink (you → robot). |
 | **Events & faults** | Collisions reported by the robot, and exceptions raised by your code (file and line). |
 | **Status bar** | Connection to Python, the velocity command your `keys_to_command` produced, and the keys currently held. |
@@ -185,14 +241,14 @@ itself. `python3 run.py --help` lists all options.
 
 | Option | Meaning |
 |---|---|
-| `--step N` | exercise step 0..3 |
-| `--solution 1,2` | use the reference solution for these exercises; with a letter only up to that sub-task, e.g. `--solution 2b` = delay + jitter (files in `solutions/step1/`, `solutions/step2/`). Steps 4-6: e.g. `--solution 4,5` |
+| `--step N` | exercise step 0..7 |
+| `--solution 1,2` | use the reference solution for these exercises; with a letter only up to that sub-task, e.g. `--solution 2b` = delay + jitter (files in `solutions/step1/`, `solutions/step2/`). Steps 4-7: e.g. `--solution 4,5` or `--solution 7` |
 | `--delay MS`, `--jitter MS`, `--loss PCT` | link properties (from step 2 on - before that the link is ideal) |
 | `--outage START:DUR` | link down for DUR seconds, START seconds after your first key press; can be repeated |
 | `--camera WxH`, `--fps F`, `--quality Q`, `--gray` | camera stream (default 800x600, 10 fps, JPEG quality 75) |
 | `--course` | timed inspection task (always on in step 3, see below) |
 | `--truth` | show the simulator's ground truth in the 3D view (not available in reality) |
-| `--surprise NAME` | steps 4-6: `blocked`, `bump`, `push` or `moved` (see above) |
+| `--surprise NAME` | steps 4-6: `blocked`, `bump`, `push` or `moved` (see above); every step: `obstacle` (see step 7) |
 
 ## The inspection task (step 3)
 
